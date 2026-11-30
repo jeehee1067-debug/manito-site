@@ -107,6 +107,24 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   assert.match(groups[1].replace(/\s+/g, " "), new RegExp(`^3주차 ${goldWinners[3].map((pid) => nameOf[pid]).join(" ")}$`));
   await admin.waitForTimeout(2300);
   await admin.screenshot({ path: `${SHOTS}/awards-gold.png` });
+  {
+    // 휴대폰 팝업: 무대에서 내 짝이 공개되면("남은 짝 건너뛰기"로 한꺼번에 공개돼도) 어느 탭에서나 뜬다 — 내 마니또 → 내 정체 순서, 한 번씩
+    const myGiver = nameOf[pairs.find((x) => x.receiverPid === P(5)).giverPid];
+    const myTarget = nameOf[pairs.find((x) => x.giverPid === P(5)).receiverPid];
+    const pop = phone.locator(".reveal-pop-backdrop");
+    await pop.getByText(`내 마니또는 ${myGiver}!`).waitFor();
+    await pop.getByText("최종 지목은 하지 않았어요").waitFor();
+    await phone.screenshot({ path: `${SHOTS}/reveal-popup-manito.png` });
+    await pop.getByRole("button", { name: "확인" }).click();
+    await pop.getByText("내 정체도 공개됐어요").waitFor();
+    await pop.getByText("끝까지 들키지 않았어요!").waitFor();
+    await pop.getByText(`내 대상 ${myTarget}님의 최종 지목: 하지 않음`).waitFor();
+    await phone.screenshot({ path: `${SHOTS}/reveal-popup-caught.png` });
+    await pop.getByRole("button", { name: "확인" }).click();
+    await phone.waitForTimeout(300);
+    assert.equal(await pop.count(), 0, "한 번 본 팝업은 다시 뜨지 않는다");
+    console.log(`  사람05의 휴대폰(내 미션 탭): "내 마니또는 ${myGiver}!" → "내 정체도 공개됐어요 · 끝까지 들키지 않았어요!" 팝업`);
+  }
   // 참여자 휴대폰 결과 탭 "그 밖의 기록": 무대에서 지난 칭호와 커피 쿠폰, 내가 받았으면 "축하해요!"
   await H.tab(phone, "결과");
   const rec = H.panel(phone, "그 밖의 기록");

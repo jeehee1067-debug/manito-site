@@ -8,6 +8,7 @@ import { ONLINE_PRIZE, PAPER_TIERS, PRIZE_ORDER, drawOnline, resolvePrizes, veri
 import { buildSlides, revealedUpTo } from "../lib/reveal.js";
 import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
+import MyRecap from "./MyRecap.jsx";
 
 const resultRef = () => doc(db, "results", "public");
 const rankWord = (p) => p.label.split(" ")[0]; // "6등 응모권 추첨" → "6등"
@@ -246,6 +247,10 @@ export default function Reveal() {
     }
     return { prize, isBest, isReview, people, state, quote };
   });
+  // 나의 3주 결산 "한눈에" 카드의 시상 결과: 6등까지 모두 발표된 뒤에만(아래 추첨·시상 패널의 축하 문구와 같은 때)
+  const myPrizeLine = myPid && final.t6 && shown.has(`draw_${ONLINE_PRIZE.key}`)
+    ? (() => { const p = prizeOf(final, myPid) || (final.t6.includes(myPid) ? ONLINE_PRIZE : null); return p ? `🎁 ${p.label}에 뽑혔어요!` : "이번 추첨에서는 뽑히지 않았어요. 3주 동안 수고하셨어요!"; })()
+    : null;
   const records = [
     shown.has("detective") && quickest && (
       <li key="quick"><strong>가장 먼저 알아챈 사람</strong> {quickest.pids.map(nameOf).join(", ")} <span className="small">({quickest.week}주차부터 계속 맞힘)</span></li>
@@ -310,6 +315,8 @@ export default function Reveal() {
           </div>
         </section>
       )}
+
+      {myPid && <MyRecap r={r} slides={slides} upto={upto} prizeLine={myPrizeLine} />}
 
       <Panel title="추첨·시상">
         <p className="small">

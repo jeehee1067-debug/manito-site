@@ -153,4 +153,14 @@ async function pickCard(slot, level, nth = 0) {
   await slot.locator(`.dealt .card.level-${level}`).nth(nth).click();
   await slot.locator(".chosen").waitFor();
 }
-module.exports = { verifyMailCount, pickCard, readTarget, showSecrets, BASE, P, panel, tab, reset, maker, setupAdmin, inviteCodes, signup, fillProfile, answersFor, readDoc, prizeInput, verifyMail, runAwards };
+// 송년회 공개 단계: 무대에서 내 짝이 공개될 때 어느 탭에서나 뜨는 팝업(RevealPopup)을 닫는다. 떠 있으면 화면의 다른 곳을 누를 수 없다
+async function closeRevealPops(page) {
+  for (let k = 0; k < 3; k++) {
+    const b = page.locator(".reveal-pop-backdrop .gold-pop-btn");
+    if (!(await b.count())) return;
+    await b.first().click();
+    await page.waitForTimeout(120);
+  }
+}
+
+module.exports = { closeRevealPops, verifyMailCount, pickCard, readTarget, showSecrets, BASE, P, panel, tab, reset, maker, setupAdmin, inviteCodes, signup, fillProfile, answersFor, readDoc, prizeInput, verifyMail, runAwards };

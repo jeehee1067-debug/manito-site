@@ -2064,3 +2064,172 @@ test("메뉴판 카드 표시와 한마디로 답하기 알림", () => {
   assert.deepEqual(replyReminder({ inbox: [note], talks: [], week: 2, phase: PHASE.SETUP }), []);
   assert.deepEqual(replyReminder({ inbox: [{ ...note, hidden: true }], talks: [], week: 2, phase: P }), [], "운영진이 가린 쪽지는 아니다");
 });
+
+// 송년회 "3주 결산 영상"(tools/recap): 백업에서 숫자만, 이름·짝·파트·추측 정답 수는 없음
+import { computeRecap, clockWord, hourWord } from "../tools/recap/compute.js";
+import { renderHtml as renderRecap, checkText as recapCheck, SAMPLE as RECAP_SAMPLE } from "../tools/recap/recap.mjs";
+test("결산 영상 숫자: 완료율·카드·마감 몰림·시간대·프로필·후기", () => {
+  const easySite = MISSION_CARDS.easy.find((c) => !c.real && !c.from);
+  const normalCost = MISSION_CARDS.normal.find((c) => c.cost && !c.from);
+  const gold = MISSION_CARDS.hard.find((c) => c.gold);
+  const pick = (c, level) => ({ level, cardId: c.id, text: c.text });
+  const backup = { collections: {
+    roster: {
+      a: { name: "가나", part: "P1", uid: "ua" }, b: { name: "다라", part: "P2", uid: "ub" }, c: { name: "마바", part: "P3", uid: "uc" },
+      d: { name: "사아", part: "P1", uid: "ud", dropout: true },
+    },
+    assignments: { a: { receiverPid: "b" }, b: { receiverPid: "c" }, c: { receiverPid: "a" } },
+    giverMissions: {
+      a: { done: { 1: true, 2: true }, choices: { 1: pick(easySite, "easy"), 2: pick(gold, "hard") } },
+      b: { done: { 1: true, 3: true }, choices: { 1: pick(easySite, "easy"), 3: { level: "praise" } } },
+      c: { done: { 1: true }, choices: { 1: pick(normalCost, "normal") } },
+    },
+    redemptions: { K1: { receiverPid: "b", slot: 1 }, K2: { receiverPid: "c", slot: 1, voided: true } },
+    deliveries: {
+      // 1주차 안내 마감 11/24 11:00(한국) = 02:00Z. 10:30·10:59는 마감 1시간 안, 11:20은 마감 뒤
+      b_1: { kind: "mission", slot: 1, message: "안녕", createdAt: "2026-11-24T01:30:00.000Z" },
+      c_1: { kind: "mission", slot: 1, message: "반가워", createdAt: "2026-11-24T01:59:00.000Z" },
+      a_1: { kind: "mission", slot: 1, message: "첫 완료", createdAt: "2026-11-18T05:03:00.000Z" }, // 11/18 14:03
+      c_1_n1: { kind: "note", slot: 1, message: "가린 쪽지", hidden: true, createdAt: "2026-11-19T18:00:00.000Z" },
+      x: { kind: "note", slot: 1, message: "  ", createdAt: "2026-11-20T17:41:00.000Z" }, // 한국 11/21 새벽 2:41
+      d_2: { kind: "mission", slot: 2, message: "2주차", createdAt: "2026-12-01T02:20:00.000Z" }, // 2주차 마감(12/1 11:00) 뒤 11:20
+    },
+    feed: {
+      f1: { slot: 1, review: "첫 후기", likes: 3, createdAt: "2026-11-19T01:00:00.000Z" },
+      f2: { slot: 1, review: "둘째 후기", likes: 5, thanks: "고마워요", createdAt: "2026-11-19T02:00:00.000Z" },
+      f3: { slot: 1, review: "", hidden: true, likes: 10 }, f4: { slot: 1, review: "무효", voided: true, likes: 9 },
+      f5: { slot: 2, review: "이름이 있는 후기", likes: 7 },
+    },
+    toManito: { b_1: {}, c_1: {} },
+    angelGifts: { a_1: { confirmed: true }, a_2: {} },
+    midGuesses: { b: { guesses: { 1: "a", 2: "c" } }, c: { guesses: { 1: "b" } } },
+    profiles: {
+      a: { answers: ["아이스 아메리카노", "구내식당에서 먹음", "8시 전"] }, b: { answers: ["아이스 아메리카노", "자주 거름", "8~9시"] },
+      c: { answers: ["물만 마심"] }, d: { answers: ["따뜻한 커피"] },
+    },
+  } };
+  const r = computeRecap(backup, { exclude: ["f5"] });
+  assert.equal(r.people, 3, "가입했고 중도 이탈이 아닌 사람");
+  assert.deepEqual(r.weeks.map((w) => w.completion), [75, 25, 25], "사이트 완료율과 같은 식(가입 4명 기준)");
+  assert.equal(r.missions, 5);
+  assert.equal(r.verified, 1, "무효 인증 제외");
+  assert.equal(r.notes, 4, "가린 쪽지·빈 쪽지 제외");
+  assert.equal(r.reviews, 3, "가린 글·무효 글 제외(뺀 글도 수에는 들어간다)");
+  assert.equal(r.likes, 15);
+  assert.deepEqual(r.topReviews.map((x) => x.id), ["f2", "f1"], "--exclude로 뺀 글은 후기 장면에 없다");
+  assert.equal(r.topReviews[0].thanks, "고마워요");
+  assert.equal(r.toManito, 2);
+  assert.equal(r.angelMissions, 1, "확인된 수호천사 미션만");
+  assert.deepEqual(r.weeks[0].levels, { easy: 67, normal: 33, hard: 0, praise: 0 });
+  assert.equal(r.weeks[1].gold, 1);
+  assert.equal(r.goldTotal, 1);
+  assert.equal(r.weeks[2].levels.praise, 100);
+  assert.equal(r.popular[0].n, 2, "가장 많이 고른 카드");
+  assert.equal(r.costCards, 1);
+  assert.equal(r.rush.lastHour, 2, "안내 마감(11:00) 전 1시간 안");
+  assert.equal(r.rush.afterDue, 1, "안내 마감이 지나 실제로 닫히기 전");
+  assert.equal(r.rush.lastHourPct, 50, "완료 알림 4건 중 2건");
+  assert.equal(r.rush.first[0].label, "11/18(수) 오후 2:03", "한국 시간으로");
+  assert.deepEqual(r.night, { count: 1, latest: "새벽 2:41" });
+  assert.equal(r.hours.reduce((a, b) => a + b, 0), 5, "가린 것을 뺀 완료 알림·쪽지 전부");
+  assert.equal(r.hours[10], 2);
+  assert.equal(r.busiestHour, 10);
+  assert.deepEqual(r.profile.map((q) => q.n), [3, 2, 2], "중도 이탈의 답은 빼고, 고르기 문항만");
+  assert.equal(r.profile[0].options.find((o) => o.label === "아이스 아메리카노").pct, 67);
+  assert.deepEqual(r.weeks.map((w) => w.guessPct), [67, 33, 0], "추측 참여율(가입했고 중도 이탈이 아닌 3명 기준)");
+  const out = JSON.stringify(r);
+  for (const n of ["가나", "다라", "마바", "사아", "ua", "P1", "correct"]) assert.ok(!out.includes(n), `결과에 ${n} 없음`);
+  assert.ok(!r.weeks.some((w) => "guessCorrect" in w), "추측 정답 수는 넣지 않는다(짝 공개 전에 틀어도 되게)");
+  // 화면: 예시·실제 자료 모두 만들어지고, 장면 수는 자료에 따라
+  const html = renderRecap(r);
+  assert.ok(html.includes("window.RECAP") && html.includes("둘째 후기") && !html.includes("이름이 있는 후기"));
+  assert.ok(renderRecap(RECAP_SAMPLE).includes("예시 숫자"));
+  assert.ok(recapCheck(r).includes("ID: f2"), "틀기 전에 읽어 볼 후기 목록에 피드 글 ID");
+  assert.equal(clockWord(0, 5), "새벽 0:05");
+  assert.equal(clockWord(12, 30), "오후 12:30");
+  assert.equal(clockWord(23, 1), "밤 11:01");
+  assert.equal(hourWord(12), "낮 12시대");
+});
+
+// 각자 휴대폰 "나의 3주 결산"(lib/recap.js): 무대 장면에 맞춰 열리는 것, 내 기록 숫자, 추리·들켰을까, 팝업
+import { recapStage, recapNumbers, guessRows, caughtView, revealPopup, cardLabel } from "../src/lib/recap.js";
+test("나의 3주 결산: 무대가 넘어가면 카드가 열린다", () => {
+  const r = {
+    pairs: [{ giverPid: "B", receiverPid: "A" }, { giverPid: "C", receiverPid: "B" }, { giverPid: "A", receiverPid: "C" }],
+    titles: [{ key: "notes", emoji: "💌", label: "쪽지 장인", winners: ["A"] }], goldWinners: { 2: ["A"] }, tickets: { A: 3 }, step: 0,
+  };
+  const slides = buildSlides(r, (x) => x);
+  const idx = (id) => slides.findIndex((s) => s.id === id);
+  // 짝 공개 순서: A(이름순 처음)의 마니또 B → B의 마니또 C → C의 마니또 A
+  const at = (id) => recapStage(r, slides, idx(id) + 1, "A");
+  assert.equal(at("chainIntro").manito, false);
+  assert.equal(at("ask0").asking, true, "무대가 '내 마니또는…?'을 묻는 중");
+  assert.equal(at("ask0").manito, false, "묻는 동안은 이름이 없다");
+  assert.equal(at("show0").manito, true);
+  assert.equal(at("show0").myManito, "B");
+  assert.equal(at("show0").asking, false);
+  assert.equal(at("show1").caught, false, "B의 차례는 내 정체가 아니다");
+  assert.equal(at("show2").caught, true, "C(내 대상)의 마니또 = 나");
+  assert.equal(at("show2").summary, false);
+  assert.equal(at("detective").summary, true, "모든 짝 공개 뒤 한눈에");
+  assert.equal(at("detective").titles.length, 0, "칭호는 그 장면이 지난 뒤");
+  assert.deepEqual(at("title_notes").titles.map((t) => t.key), ["notes"]);
+  assert.deepEqual(at("gold").gold, [2]);
+  assert.equal(at("gold").presenting, true);
+  assert.equal(recapStage(r, slides, slides.length, "A").presenting, false);
+  // 팝업: 발표 중에만, 마니또 → 정체 순서, 한 번 본 것은 다시 안 뜬다
+  assert.equal(revealPopup(at("ask0")), "asking");
+  assert.equal(revealPopup(at("show0")), "manito");
+  assert.equal(revealPopup(at("show2")), "manito", "둘 다 안 봤으면 마니또부터");
+  assert.equal(revealPopup(at("show2"), ["manito"]), "caught");
+  assert.equal(revealPopup(at("show2"), ["manito", "caught"]), null);
+  assert.equal(revealPopup(recapStage(r, slides, slides.length, "A")), null, "발표가 끝난 뒤 처음 들어온 사람에게는 띄우지 않는다");
+});
+
+test("나의 3주 결산: 내 기록 숫자", () => {
+  const easy = MISSION_CARDS.easy.find((c) => !c.from);
+  const gold = MISSION_CARDS.hard.find((c) => c.gold);
+  const n = recapNumbers({
+    missions: { done: { 1: true, 2: true }, notes: { 1: 2, 2: 1 }, choices: { 1: { level: "easy", cardId: easy.id, text: easy.text }, 2: { level: "hard", cardId: gold.id, text: gold.text }, 3: { level: "praise" } } },
+    codeReds: { 1: { slot: 1, review: "좋았어요", feedId: "f1" }, 2: { slot: 2, review: "무효", voided: true, feedId: "f2" }, 3: null },
+    myReds: [{ slot: 1, review: "내 후기", feedId: "f3" }, { slot: 2, review: "무효 후기", voided: true, feedId: "f4" }],
+    feeds: { f1: { likes: 4 }, f2: { likes: 9 }, f3: { likes: 2 }, f4: { likes: 7 } },
+    inbox: [
+      { kind: "mission", slot: 1, card: { level: "normal", text: MISSION_CARDS.normal[0].text } },
+      { kind: "note", slot: 1 }, { kind: "note", slot: 1, hidden: true },
+      { kind: "praise", slot: 3 },
+    ],
+    angelInbox: [{ confirmed: true }, {}],
+    toManitoSent: [{}, {}],
+    fromReceiver: [{}],
+  });
+  assert.deepEqual(n.giver.weeks.map((w) => [w.done, w.redeemed]), [[true, true], [true, false], [false, false]], "무효 인증은 인증이 아니다");
+  assert.equal(n.giver.weeks[1].card.gold, true);
+  assert.equal(n.giver.weeks[0].card.label, cardLabel(easy));
+  assert.equal(n.giver.sent, 5, "완료 2 + 추가 쪽지 3");
+  assert.equal(n.giver.heard, 1);
+  assert.deepEqual(n.giver.reviews, [{ week: 1, text: "좋았어요", likes: 4 }]);
+  assert.equal(n.giver.likes, 4);
+  assert.equal(n.receiver.got, 3, "가린 쪽지 제외");
+  assert.deepEqual(n.receiver.weeks.map((w) => [w.came, w.redeemed, w.praise]), [[true, true, false], [false, false, false], [true, false, true]]);
+  assert.equal(n.receiver.weeks[0].card.level, "normal");
+  assert.equal(n.receiver.reviews, 1);
+  assert.equal(n.receiver.likes, 2);
+  assert.equal(n.receiver.angel, 1);
+  assert.equal(n.receiver.said, 2);
+});
+
+test("나의 3주 결산: 추리 기록과 들켰을까(중도 이탈로 짝이 바뀐 경우 포함)", () => {
+  const rows = guessRows({ midGuesses: { 1: "X", 2: "M", 3: "M" }, finalGuess: "M", myManito: "M", open: false });
+  assert.deepEqual(rows.map((x) => x.verdict), [null, null, null, null], "무대에서 공개되기 전에는 맞았는지 없음");
+  const open = guessRows({ midGuesses: { 1: "X", 2: "M" }, finalGuess: "M", myManito: "M", open: true });
+  assert.deepEqual(open.map((x) => x.verdict), [false, true, null, true], "남기지 않은 주차는 없음");
+  // 2주차부터 마니또가 바뀐 대상: 1주차의 정답은 지금의 마니또가 아니므로 판정하지 않는다
+  const ho = guessRows({ midGuesses: { 1: "Y", 2: "M" }, finalGuess: "M", myManito: "M", open: true, notice: { kind: "receiver", fromSlot: 2 } });
+  assert.deepEqual(ho.map((x) => [x.verdict, x.before]), [[null, true], [true, false], [null, false], [true, false]]);
+  assert.deepEqual(caughtView({ finalGuess: "me", myPid: "me", noticed: 2 }), { caught: true, guessed: true, since: 2, hidden: null });
+  assert.equal(caughtView({ finalGuess: "me", myPid: "me", noticed: 4 }).since, null, "최종 지목에서야 맞힘");
+  assert.equal(caughtView({ finalGuess: "me", myPid: "me", noticed: 1, notice: { kind: "giver", fromSlot: 2 } }).since, 2, "이어 받기 전 주차에는 내가 정답이 아니었다");
+  assert.deepEqual(caughtView({ finalGuess: "other", myPid: "me", ticket: { hidden: 2 } }), { caught: false, guessed: true, since: null, hidden: 2 });
+  assert.equal(caughtView({ finalGuess: null, myPid: "me" }).guessed, false);
+});

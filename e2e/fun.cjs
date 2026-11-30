@@ -414,6 +414,7 @@ const step = (s) => console.log("▶", s);
   else { await pres.getByText("가장 많은 공감을 받은 후기 ♥ 2").waitFor(); await pres.locator(".pres-title", { hasText: R }).waitFor(); }
   {
     const a = u[ANGEL];
+    await H.closeRevealPops(a); // 무대에서 짝이 공개될 때 뜬 팝업
     await H.tab(a, "결과");
     const lineEl = a.locator(".target:visible .small", { hasText: "내 응모권" });
     await lineEl.waitFor();
@@ -425,6 +426,7 @@ const step = (s) => console.log("▶", s);
   // 참여자 결과 탭에도 같은 장면까지 열린다
   {
     const r = u[R];
+    await H.closeRevealPops(r); // 무대에서 짝이 공개될 때 뜬 팝업
     await H.tab(r, "결과");
     await H.panel(r, "그 밖의 기록").getByText("가장 먼저 알아챈 사람").waitFor();
     const third = H.panel(r, "추첨·시상").locator("li.draw", { hasText: "3등 베스트 후기상" });

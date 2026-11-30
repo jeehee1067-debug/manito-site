@@ -1131,6 +1131,13 @@ const step = (s) => console.log("▶", s);
     assert.equal(await panel(g, "추첨·시상").getByText("시상 전", { exact: true }).count(), 6, "1~6등 모두 시상 전");
     assert.equal(await panel(g, "파트 대항전 최종 순위").count(), 0);
     console.log("  발표 전 참여자 결과 탭: '무대에서 공개돼요', 짝·시상·파트 순위 없음");
+    // 나의 3주 결산: 내가 이미 아는 것(마니또로서·대상으로서)은 처음부터, 나머지는 무대에서 공개되면 열린다
+    const rc = panel(g, "나의 3주 결산");
+    await rc.locator(".recap-card").first().locator(".recap-weeks li").first().waitFor();
+    assert.deepEqual((await rc.locator(".recap-dot").allInnerTexts()).map((t) => t.trim()), ["마니또로서", "대상으로서", "내 추리", "🔒 들켰을까", "🔒 한눈에"]);
+    await rc.getByText("무대에서 내 마니또가 공개되면 맞았는지 보여요").waitFor();
+    assert.equal(await rc.locator(".recap-weeks .st", { hasText: /정답|✘/ }).count(), 0, "공개 전에는 추측이 맞았는지 없음");
+    console.log("  발표 전 '나의 3주 결산': 마니또로서·대상으로서는 열려 있고, 추리 정답·들켰을까·한눈에는 잠김");
   }
   await tab(admin, "결과");
   await panel(admin, "발표 화면").getByRole("button", { name: "발표 화면 열기" }).click();
@@ -1148,6 +1155,8 @@ const step = (s) => console.log("▶", s);
     const ask = await pres.locator(".pres-title").innerText();
     const rName = ask.replace(/님의 마니또는…\?$/, "").trim();
     if (k > 0) assert.equal(rName, chain[k - 1][1], "공개된 마니또가 다음 차례의 주인공");
+    // 휴대폰: 무대가 "○○님의 마니또는…?"을 묻는 동안 그 사람에게 "두근두근"(이름은 아직 없다)
+    if (k === 0) await users[rName].locator(".reveal-pop-backdrop").getByText("두근두근! 내 마니또를 공개해요").waitFor({ timeout: 8000 });
     await next();
     await pres.locator(".pres-kicker", { hasText: `${rName}님의 마니또는` }).waitFor();
     const gName = (await pres.locator(".pres-title").innerText()).trim();
@@ -1157,6 +1166,21 @@ const step = (s) => console.log("▶", s);
       await users[rName].locator(".target:visible .target-name", { hasText: gName }).waitFor();
       assert.equal(await users[gName].locator(".target:visible .target-name").innerText(), "무대에서 공개돼요");
       console.log(`  첫 짝 공개 → ${rName}의 휴대폰에만 마니또(${gName})가 열리고, ${gName}의 휴대폰은 아직 가려져 있음`);
+      // 휴대폰 팝업(어느 탭에서나): 대상에게 "내 마니또는 ○○!", 그 마니또에게 "내 정체도 공개됐어요"
+      const rp = users[rName].locator(".reveal-pop-backdrop");
+      const gp = users[gName].locator(".reveal-pop-backdrop");
+      await rp.getByText(`내 마니또는 ${gName}!`).waitFor();
+      await gp.getByText("내 정체도 공개됐어요").waitFor();
+      await gp.getByText(`내 대상 ${rName}님의 최종 지목:`, { exact: false }).waitFor();
+      await shot(users[rName], "reveal-popup", false);
+      await rp.getByRole("button", { name: "확인" }).click();
+      await gp.getByRole("button", { name: "확인" }).click();
+      // 대상의 결과 탭 "나의 3주 결산"은 새로 열린 '내 추리' 카드로 넘어가 있다
+      const rc = panel(users[rName], "나의 3주 결산");
+      await rc.locator(".recap-dot[aria-selected=true]", { hasText: "내 추리" }).waitFor();
+      await rc.locator(".recap-reveal .recap-name", { hasText: gName }).first().waitFor();
+      await shot(users[rName], "reveal-recap-guess", false);
+      console.log(`  휴대폰 팝업: ${rName} "두근두근" → "내 마니또는 ${gName}!", ${gName} "내 정체도 공개됐어요" / ${rName}의 나의 3주 결산은 '내 추리' 카드로 넘어감`);
     }
   }
   console.log("  짝 공개 순서:", chain.map(([r, g]) => `${r}←${g}`).join(" → "));
@@ -1384,6 +1408,33 @@ const step = (s) => console.log("▶", s);
     console.log(`  ${p.name}: ${text} → 손계산 ${want.total}장 ${ok ? "일치" : "불일치 " + JSON.stringify(want)}`);
   }
   assert.ok(allOk, "응모권이 손계산과 다름");
+  {
+    // 나의 3주 결산(각자 휴대폰): 발표가 끝난 뒤에는 카드가 모두 열리고, 내용이 이 스크립트의 기록·손계산과 같다
+    for (const p of PEOPLE) {
+      const page = users[p.name];
+      const rc = panel(page, "나의 3주 결산");
+      await rc.locator(".recap-total").waitFor();
+      const cards = rc.locator(".recap-card");
+      assert.equal(await rc.locator(".recap-card.is-locked").count(), 0, `${p.name}: 카드가 모두 열림`);
+      const sts = async (k) => (await cards.nth(k).locator(".recap-weeks .st").allInnerTexts()).map((t) => t.trim());
+      const wantG = [1, 2, 3].map((sl) => (realSlots[p.name].includes(sl) ? "대상 인증 ✔" : sentSlots[p.name].includes(sl) ? "완료" : "완료 안 함"));
+      assert.deepEqual(await sts(0), wantG, `${p.name} 마니또로서 주차별 상태`);
+      const rst = await sts(1);
+      assert.deepEqual([1, 2, 3].filter((sl, i) => rst[i] === "내가 인증 ✔"), realSlots[giverOf[p.name]], `${p.name} 대상으로서 인증한 주차`);
+      const fin = cards.nth(2).locator(".recap-weeks li").last();
+      const noGuess = p.guess === "(지목 안 함)";
+      assert.equal((await fin.locator(".what").innerText()).trim(), noGuess ? "남기지 않음" : p.guess, `${p.name} 최종 지목`);
+      assert.equal((await fin.locator(".st").innerText()).trim(), noGuess ? "" : correct.has(p.name) ? "✔ 정답" : "✘", `${p.name} 최종 지목 정답`);
+      const tGuess = PEOPLE.find((x) => x.name === target[p.name]).guess;
+      const hit = (await cards.nth(3).locator(".recap-hit").innerText()).trim();
+      if (tGuess === "(지목 안 함)") assert.equal(hit, "지목을 하지 않아 들키지 않았어요", p.name);
+      else if (tGuess === p.name) assert.match(hit, /^들켰어요!/, p.name);
+      else assert.equal(hit, "끝까지 들키지 않았어요!", p.name);
+      assert.equal((await cards.nth(4).locator(".recap-total").innerText()).replace(/\s+/g, " ").trim(), `내 응모권 ${wantTotals[p.name]}장`, `${p.name} 한눈에 응모권`);
+    }
+    await panel(users["가나"], "나의 3주 결산").locator(".recap-award.prize").waitFor();
+    console.log("  나의 3주 결산(6명): 마니또로서 주차별 상태·대상으로서 인증·최종 지목 정답·들켰을까·응모권이 이 스크립트의 기록·손계산과 같음, 시상 결과 줄");
+  }
   {
     // 시상 결과를 손계산한 응모권으로 확인: 2등은 (1등을 뺀) 응모권 최다 3명, 응모권 0장은 없음
     const totals = Object.fromEntries(PEOPLE.map((p) => [p.name, wantTotals[p.name]]));
