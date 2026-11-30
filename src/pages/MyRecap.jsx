@@ -68,9 +68,9 @@ export default function MyRecap({ r, slides, upto, prizeLine }) {
   const nums = data ? recapNumbers({ ...data, inbox, angelInbox, fromReceiver }) : null;
   const ticket = r.ticketDetail?.[myPid] || null;
   const cards = [
-    { key: "giver", label: "마니또로서", open: true },
-    { key: "receiver", label: "대상으로서", open: true },
-    { key: "guess", label: "내 추리", open: true, fresh: stage.manito },
+    { key: "giver", label: "마니또", open: true },
+    { key: "receiver", label: "대상", open: true },
+    { key: "guess", label: "추리", open: true, fresh: stage.manito },
     { key: "caught", label: "들켰을까", open: stage.caught },
     { key: "summary", label: "한눈에", open: stage.summary },
   ];

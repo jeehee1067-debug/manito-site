@@ -1134,7 +1134,7 @@ const step = (s) => console.log("▶", s);
     // 나의 3주 결산: 내가 이미 아는 것(마니또로서·대상으로서)은 처음부터, 나머지는 무대에서 공개되면 열린다
     const rc = panel(g, "나의 3주 결산");
     await rc.locator(".recap-card").first().locator(".recap-weeks li").first().waitFor();
-    assert.deepEqual((await rc.locator(".recap-dot").allInnerTexts()).map((t) => t.trim()), ["마니또로서", "대상으로서", "내 추리", "🔒 들켰을까", "🔒 한눈에"]);
+    assert.deepEqual((await rc.locator(".recap-dot").allInnerTexts()).map((t) => t.trim()), ["마니또", "대상", "추리", "🔒 들켰을까", "🔒 한눈에"]);
     await rc.getByText("무대에서 내 마니또가 공개되면 맞았는지 보여요").waitFor();
     assert.equal(await rc.locator(".recap-weeks .st", { hasText: /정답|✘/ }).count(), 0, "공개 전에는 추측이 맞았는지 없음");
     console.log("  발표 전 '나의 3주 결산': 마니또로서·대상으로서는 열려 있고, 추리 정답·들켰을까·한눈에는 잠김");
@@ -1156,7 +1156,12 @@ const step = (s) => console.log("▶", s);
     const rName = ask.replace(/님의 마니또는…\?$/, "").trim();
     if (k > 0) assert.equal(rName, chain[k - 1][1], "공개된 마니또가 다음 차례의 주인공");
     // 휴대폰: 무대가 "○○님의 마니또는…?"을 묻는 동안 그 사람에게 "두근두근"(이름은 아직 없다)
-    if (k === 0) await users[rName].locator(".reveal-pop-backdrop").getByText("두근두근! 내 마니또를 공개해요").waitFor({ timeout: 8000 });
+    if (k === 0) {
+      const ap = users[rName].locator(".reveal-pop-backdrop");
+      await ap.getByText("두근두근! 내 마니또를 공개해요").waitFor({ timeout: 8000 });
+      await ap.getByRole("button", { name: "닫기" }).click(); // 무대가 오래 머물러도 휴대폰을 쓸 수 있게 닫을 수 있다
+      assert.equal(await ap.count(), 0);
+    }
     await next();
     await pres.locator(".pres-kicker", { hasText: `${rName}님의 마니또는` }).waitFor();
     const gName = (await pres.locator(".pres-title").innerText()).trim();
@@ -1177,7 +1182,7 @@ const step = (s) => console.log("▶", s);
       await gp.getByRole("button", { name: "확인" }).click();
       // 대상의 결과 탭 "나의 3주 결산"은 새로 열린 '내 추리' 카드로 넘어가 있다
       const rc = panel(users[rName], "나의 3주 결산");
-      await rc.locator(".recap-dot[aria-selected=true]", { hasText: "내 추리" }).waitFor();
+      await rc.locator(".recap-dot[aria-selected=true]", { hasText: "추리" }).waitFor();
       await rc.locator(".recap-reveal .recap-name", { hasText: gName }).first().waitFor();
       await shot(users[rName], "reveal-recap-guess", false);
       console.log(`  휴대폰 팝업: ${rName} "두근두근" → "내 마니또는 ${gName}!", ${gName} "내 정체도 공개됐어요" / ${rName}의 나의 3주 결산은 '내 추리' 카드로 넘어감`);

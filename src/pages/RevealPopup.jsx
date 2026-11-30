@@ -29,6 +29,9 @@ export default function RevealPopup({ myPid, uid, go }) {
   const stage = r ? recapStage(r, slides, revealedUpTo(r, slides), myPid) : null;
   const [seen, setSeen] = useState(() => loadSeen(uid));
   const kind = revealPopup(stage, seen);
+  // "두근두근"은 무대가 그 장면에 머무는 동안 떠 있다(인터뷰 등으로 오래 머물 수 있어 닫을 수 있게). 다른 장면으로 넘어가면 다시 뜰 수 있다
+  const [askClosed, setAskClosed] = useState(false);
+  useEffect(() => { if (kind !== "asking") setAskClosed(false); }, [kind]);
   const btn = useRef(null);
   useEffect(() => {
     if (!kind) return;
@@ -36,13 +39,14 @@ export default function RevealPopup({ myPid, uid, go }) {
     try { navigator.vibrate?.(kind === "asking" ? 80 : [120, 60, 120]); } catch { /* 진동이 없는 기기 */ }
   }, [kind]);
   if (!kind || kind === "asking") {
-    return kind === "asking" ? (
+    return kind === "asking" && !askClosed ? (
       <div className="gold-pop-backdrop reveal-pop-backdrop" role="dialog" aria-modal="true" aria-labelledby="reveal-pop-title">
         <div className="gold-pop is-reveal">
           <p className="gold-pop-kicker">지금 무대에서</p>
           <p className="gold-pop-emoji reveal-drum" aria-hidden="true">🥁</p>
           <h2 id="reveal-pop-title" className="gold-pop-title">두근두근! 내 마니또를 공개해요</h2>
           <p>무대를 봐 주세요!</p>
+          <button ref={btn} type="button" className="pk-btn sm gold-pop-btn" onClick={() => setAskClosed(true)}>닫기</button>
         </div>
       </div>
     ) : null;
