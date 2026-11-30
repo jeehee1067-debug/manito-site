@@ -143,14 +143,18 @@ const step = (s) => console.log("▶", s);
     const r = u[R];
     const tm = H.panel(r, "마니또에게 한마디");
     await tm.getByText(/주차마다 3번까지/).waitFor();
+    // 보낸 글은 서버가 받기 전에 먼저 화면에 보이고, 받은 뒤에 입력 칸이 비워진다. 비워지기 전에 다음 글을 넣으면 지워지므로 기다린다
+    const sent = async () => { for (let k = 0; k < 80 && (await tm.locator("textarea").inputValue().catch(() => "")) !== ""; k++) await r.waitForTimeout(100); };
     await tm.locator("textarea").fill("혹시 가파트세요? 서랍 간식 잘 먹었어요!");
     await tm.getByRole("button", { name: "보내기" }).click();
     await tm.locator(".dialogue", { hasText: "혹시 가파트세요?" }).waitFor();
+    await sent();
     assert.match(await tm.locator("textarea").getAttribute("placeholder"), /남은 횟수 2번/, "첫 번째를 보내면 2번 남음");
     for (const t of ["카페 주문은 아메리카노로 할게요", "선물 잘 받았어요!"]) {
       await tm.locator("textarea").fill(t);
       await tm.getByRole("button", { name: "보내기" }).click();
       await tm.locator(".dialogue", { hasText: t }).waitFor();
+      await sent();
     }
     await tm.getByText("1주차 한마디는 3번 다 보냈어요").waitFor();
     assert.equal(await tm.locator("textarea").count(), 0, "같은 주차에 3번 보내면 더는 못 보냄");
