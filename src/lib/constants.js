@@ -146,6 +146,8 @@ export const TO_MANITO_MAX = 3;
 //   그 주에 황금 카드를 해서 대상이 "카드와 같아요"로 인증한 마니또 중 매주 추첨으로 커피 쿠폰(config/prizes.js GOLD_DRAW, lib/gold.js).
 //   일반 도전 카드 두 장에는 나오지 않고 "황금 카드"를 고르면 따로 두 장(돈이 드는 것 + 안 드는 것)이 나온다(lib/cards.js goldDeal).
 //   remoteOnly: 다른 근무지 대상에게만 나오는 황금 카드. name: 규칙 탭에 적는 짧은 이름(새 카드·황금 카드).
+// until: 이 주차까지만 나오는 카드(사용자가 정함, 12/1: "방탈출 3주차에서 빼줘"). 목록에서 지우지 않는다 —
+//   이미 고른 사람의 카드를 cardLevel이 글·번호로 확인하므로(지우면 카드 추가분이 0이 된다). 두 장 뽑기(lib/cards.js)에서만 빠진다.
 export const MISSION_CARDS = {
   easy: [
     { id: "e1", remote: true, text: "사이트 쪽지로 오늘 하루 응원 메시지 보내기" },
@@ -171,7 +173,7 @@ export const MISSION_CARDS = {
     { id: "n9", remote: true, text: "대상의 장점 3가지를 찾아 쪽지로 보내기" },
     { id: "n10", remote: true, text: "대상에게 어울리는 멋진 별명을 지어 이유와 함께 쪽지로 보내기" },
     // 2주차 새 카드
-    { id: "n11", name: "방탈출 쪽지", from: 2, remote: true, text: "수수께끼 3개를 풀면 응원 문구가 완성되는 방탈출 쪽지 보내기" },
+    { id: "n11", name: "방탈출 쪽지", from: 2, until: 2, remote: true, text: "수수께끼 3개를 풀면 응원 문구가 완성되는 방탈출 쪽지 보내기" },
     { id: "n12", name: "비밀 지령", from: 2, remote: true, text: "대상에게 오늘 하루 '비밀 지령' 쪽지 보내기 (예: 오후 3시에 기지개 켜기처럼 남에게 티 안 나는 것. 성공했는지는 '마니또에게 한마디'로 보고받기)" },
     { id: "n13", name: "실황 중계", from: 2, remote: true, text: "대상의 하루를 스포츠 실황 중계처럼 쓴 쪽지 보내기 (출근부터 퇴근까지, 과장 환영)" },
   ],
