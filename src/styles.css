@@ -433,6 +433,7 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 .fix-tag { margin-left: 8px; font-size: 11px; font-weight: 700; color: #1f4f7a; background: #e3f0fb; border: 1px solid #7fb3e0; border-radius: 6px; padding: 0 6px; vertical-align: middle; }
 .clue-prev { color: var(--ink-soft); text-decoration: line-through; text-decoration-color: #b9b5a4; }
 .note-count { display: block; text-align: right; margin-top: 2px; }
+.announce-again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
 .announce-warn { margin: 8px 0 0; padding: 8px 10px; border: 2px solid #d9534f; border-radius: 8px; background: #fdecea; color: #8a1f1b; font-size: 14px; }
 .fix-box { margin-top: 6px; padding: 8px 10px; border: 2px dashed #7fb3e0; border-radius: 8px; background: #f3f8fd; display: grid; gap: 6px; }
 

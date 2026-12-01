@@ -2,7 +2,7 @@ import { useApp } from "../App.jsx";
 import { Giver, Panel, Target } from "../ui.jsx";
 import { GOLD_DRAW, PRIZES, PRIZES_ANNOUNCED, TICKET_RULES as R } from "../config/prizes.js";
 import { DEAL_COUNT } from "../lib/cards.js";
-import { CARD_HOW, DROP_TIP, EXTRA_NOTES_MAX, MISSION_CARDS, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, SCHEDULE, SPEND_GUIDE_WON, clueScheduleText, daysBetween, shortDate, todayYmd, weekDeadline, TO_MANITO_MAX } from "../lib/constants.js";
+import { PHASE, CARD_HOW, DROP_TIP, EXTRA_NOTES_MAX, MISSION_CARDS, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, SCHEDULE, SPEND_GUIDE_WON, clueScheduleText, daysBetween, shortDate, todayYmd, weekDeadline, TO_MANITO_MAX } from "../lib/constants.js";
 
 // 낱말 정의(규칙 탭 맨 위. 사용자가 정함: "내가 누군가의 마니또이고 대상도 마니또라는 개념이 헷갈리는 분이 있다").
 // 마니또 = 챙겨 주는 쪽, 대상 = 받는 쪽. 한 사람이 두 역할을 다 한다는 것과 어느 탭이 어느 역할인지를 적는다.
@@ -78,7 +78,9 @@ function Timeline() {
 // → 응모권 → 상품 → 단서 → 파트 → 재미 → 지켜 주세요 → 누가 무엇을 보나.
 // 2~6등의 금액·인원은 적지 않는다(PRIZES_ANNOUNCED. 사용자가 정함). E2E(flow.cjs "규칙 탭")가 패널 제목과 몇몇 문장을 확인한다.
 export default function Rules() {
-  const { roster } = useApp();
+  const { roster, config, openAnnounce } = useApp();
+  // 운영진 안내(단서 바로잡기·마니또에게 한마디) 다시 보기: 미션 진행·최종 지목 단계에만(그 안내가 저절로 뜨는 기간)
+  const announceOn = config.phase === PHASE.RUNNING || config.phase === PHASE.GUESSING;
   const partsInUse = roster.some((r) => r.part);
   const max = R.maxMissions * R.perRedeemedMission + R.maxCardBonus + R.costBonus + R.hidden + R.maxReceiverEntries * R.perReceiverEntry + R.correctGuess
     + (partsInUse ? R.partBonus : 0);
@@ -103,6 +105,12 @@ export default function Rules() {
 
   return (
     <>
+      {announceOn && openAnnounce && (
+        <div className="announce-again">
+          <button type="button" className="pk-btn sm" onClick={openAnnounce}>📝 운영진 안내 다시 보기</button>
+          <span className="small muted">단서 바로잡기 · 마니또에게 한마디</span>
+        </div>
+      )}
       <Roles />
 
       <Timeline />
