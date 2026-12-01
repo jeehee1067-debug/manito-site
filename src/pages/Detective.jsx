@@ -199,10 +199,13 @@ function ToManito({ myPid }) {
     if (!window.confirm(`${week}주차 한마디는 보내면 고칠 수 없어요(이번 주 남은 횟수 ${left}번). 보낼까요?\n\n"${message}"`)) return;
     setBusy(true);
     setError("");
+    // 입력 칸은 보내기 전에 비운다: 보낸 글은 서버가 받기 전에도 위에 바로 보이는데, 서버 응답 뒤에 비우면
+    // 그사이 이어서 쓴 다음 한마디가 지워졌다(E2E fun.cjs가 가끔 실패하던 원인). 실패하면 되돌려 놓는다.
+    setText("");
     try {
       await setDoc(doc(db, "toManito", toManitoId(myPid, week, nextK)), { receiverPid: myPid, slot: week, message, createdAt: serverTimestamp() });
-      setText("");
     } catch {
+      setText((t) => t || message);
       setError(nextK > 1
         ? "보내지 못했어요. 운영진에게 규칙 게시를 확인해 달라고 알려 주세요(한마디를 주차마다 여러 번 보내려면 새 규칙이 필요해요)."
         : "보내지 못했어요. 이번 주에 이미 보냈거나 보낼 수 없는 단계예요.");
