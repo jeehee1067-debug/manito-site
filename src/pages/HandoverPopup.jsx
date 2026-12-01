@@ -33,7 +33,7 @@ export default function HandoverPopup({ myPid, uid, phase, go }) {
     return () => { alive = false; };
   }, [myPid, on]);
   const show = notice && notice.id && !seen.includes(notice.id) && (notice.kind === "giver" || notice.kind === "receiver");
-  useEffect(() => { if (show) btn.current?.focus(); }, [show]);
+  useEffect(() => { if (show) btn.current?.focus({ preventScroll: true }); }, [show]);
   if (!show) return null;
 
   const t = noticeText(notice);

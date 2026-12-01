@@ -21,7 +21,7 @@ export default function ClueFixAnnounce({ uid, phase, go, auto = true, forced = 
   const [seen, setSeen] = useState(loadSeen);
   const btn = useRef(null);
   const show = forced || (auto && on && !seen.includes(me) && !seen.includes("*"));
-  useEffect(() => { if (show) btn.current?.focus(); }, [show]);
+  useEffect(() => { if (show) btn.current?.focus({ preventScroll: true }); }, [show]);
   if (!show) return null;
 
   const t = clueFixAnnounceText(phase);

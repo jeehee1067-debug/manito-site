@@ -27,7 +27,7 @@ export default function AngelPopup({ myPid, uid, phase, go }) {
     return onSnapshot(query(collection(db, "angels"), where("angelPid", "==", myPid)), (s) => setTargets(s.docs.map((d) => d.id).sort()), () => setTargets(null));
   }, [myPid, running]);
   const item = (targets || []).find((pid) => !seen.includes(pid)) || null;
-  useEffect(() => { if (item) btn.current?.focus(); }, [item]);
+  useEffect(() => { if (item) btn.current?.focus({ preventScroll: true }); }, [item]);
   if (!item) return null;
 
   const close = () => {
