@@ -14,6 +14,7 @@ export const DEAL_COUNT = 2;
 // - 새 카드(from: 2)는 그 주차부터 나오고, 2주차부터는 두 장 중 한 장이 새 카드, 한 장은 원래 카드다(남은 새 카드가 있을 때. 사용자가 정함, 11/23).
 //   1주차에는 새 카드가 목록에 없어서 1주차에 나오던 두 장은 그대로다.
 // - 황금 카드(gold)는 여기에 나오지 않는다(goldDeal).
+// - until이 있는 카드는 그 주차까지만 나온다(방탈출 쪽지는 2주차까지 — 사용자가 정함, 12/1).
 export function dealCards(pid, slot, level, remoteOnly = false, taken = []) {
   return deal(pid, slot, level, remoteOnly, taken, (c) => !c.gold, true);
 }
@@ -26,10 +27,14 @@ export function goldDeal(pid, slot, remoteOnly = false, taken = []) {
 }
 
 function deal(pid, slot, level, remoteOnly, taken, pick, preferNew, salt = "") {
-  const all = (MISSION_CARDS[level] || []).filter((c) => pick(c) && (c.from || 1) <= slot && (!remoteOnly || c.remote));
+  const avail = (MISSION_CARDS[level] || []).filter((c) => pick(c) && (c.from || 1) <= slot && (!remoteOnly || c.remote));
+  const live = (c) => (c.until || Infinity) >= slot;
+  const all = avail.filter(live);
   const fresh = all.filter((c) => !taken.includes(c.id));
-  const list = fresh.length >= DEAL_COUNT && (!all.some((c) => c.cost) || fresh.some((c) => c.cost)) ? fresh : all;
-  const deck = shuffle(list, seededRandom(`${pid}:${slot}:${level}:${remoteOnly ? "r" : "a"}${salt}`)).map((c) => ({ ...c, level }));
+  const useFresh = fresh.length >= DEAL_COUNT && (!all.some((c) => c.cost) || fresh.some((c) => c.cost));
+  // 끝난 카드(until)도 같이 섞은 뒤에 뺀다: 그 카드가 안 나왔던 사람의 두 장은 빼기 전과 같고, 나왔던 사람만 다음 카드로 바뀐다
+  const pool = useFresh ? avail.filter((c) => !taken.includes(c.id)) : avail;
+  const deck = shuffle(pool, seededRandom(`${pid}:${slot}:${level}:${remoteOnly ? "r" : "a"}${salt}`)).filter(live).map((c) => ({ ...c, level }));
   const isNew = (c) => (c.from || 1) >= 2;
   const newOne = preferNew && slot >= 2 ? deck.find(isNew) : null;
   const paid = (newOne?.cost && newOne) || deck.find((c) => c.cost);

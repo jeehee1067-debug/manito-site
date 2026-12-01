@@ -505,6 +505,23 @@ test("2주차 새 카드: 1주차에는 안 나오고, 2·3주차 쉬움·보통
   // 2주차에 새 카드를 했으면 3주차에는 다른 새 카드(보통은 3장이라 남아 있다)
   const w2 = dealCards("p1", 2, "normal").find((c) => isNewCard(c));
   assert.ok(dealCards("p1", 3, "normal", false, [w2.id]).every((c) => c.id !== w2.id));
+  // 방탈출 쪽지(n11)는 2주차까지만(12/1: 3주차에서 뺌). 2주차에는 그대로 나오고, 3주차 두 장에는 어떤 경우에도 안 나온다.
+  //   목록에는 남아 있어 2주차에 고른 카드의 난이도 확인(cardLevel)은 그대로다
+  const n11 = MISSION_CARDS.normal.find((c) => c.id === "n11");
+  assert.equal(n11.until, 2);
+  assert.equal(cardLevel({ cardId: "n11", level: "normal", text: n11.text }), "normal", "2주차에 고른 방탈출 쪽지는 그대로 보통으로 센다");
+  let sawW2 = 0;
+  for (let i = 1; i <= 54; i++) {
+    for (const remote of [false, true]) {
+      if (dealCards(`p${i}`, 2, "normal", remote).some((c) => c.id === "n11")) sawW2++;
+      for (const taken of [[], ["n12"], ["n13"], ["n1"], ["n12", "n1"]]) {
+        const w3 = dealCards(`p${i}`, 3, "normal", remote, taken);
+        assert.equal(w3.length, DEAL_COUNT);
+        assert.ok(w3.every((c) => c.id !== "n11"), `p${i} 3주차 보통에 방탈출 쪽지가 없다 (${w3.map((c) => c.id)})`);
+      }
+    }
+  }
+  assert.ok(sawW2 > 0, "2주차에는 방탈출 쪽지가 그대로 나온다");
   // 1주차에 나오는 두 장은 새 카드를 넣기 전과 같다(1주차는 11/24 12:00까지 열려 있다) — 새 카드가 목록에 없으므로 섞는 대상이 같다
   assert.equal(dealCards("p1", 1, "easy").length, 2);
   void goldDeal;

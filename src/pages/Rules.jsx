@@ -96,7 +96,8 @@ export default function Rules() {
   };
   const paperRanks = PRIZES.tiers.filter((t) => t.how === "paper").map(rank);
   const onlineRank = PRIZES.tiers.filter((t) => t.how === "online").map(rank).join("·");
-  const newCards = Object.values(MISSION_CARDS).flat().filter((c) => (c.from || 1) >= 2 && !c.gold);
+  const newCards = Object.values(MISSION_CARDS).flat().filter((c) => (c.from || 1) >= 2 && !c.gold && !c.until);
+  const endedCards = Object.values(MISSION_CARDS).flat().filter((c) => (c.from || 1) >= 2 && !c.gold && c.until); // 방탈출 쪽지(2주차까지)
   const goldNames = MISSION_CARDS.hard.filter((c) => c.gold && !c.remoteOnly).map((c) => c.name);
   const ticket = (lv) => R.perRedeemedMission + (R.cardBonus[lv] || 0);
 
@@ -146,7 +147,7 @@ export default function Rules() {
 
       <Panel title="2주차부터: 새 카드와 ✨ 황금 카드">
         <ul className="rules-list">
-          <li><b>새 카드</b>: 쉬움·보통에 새 카드가 들어와요({newCards.map((c) => c.name).join(", ")}). 카드 {DEAL_COUNT}장 중 한 장이 <span className="new-tag">NEW</span> 새 카드예요.</li>
+          <li><b>새 카드</b>: 쉬움·보통에 새 카드가 들어와요({newCards.map((c) => c.name).join(", ")}). 카드 {DEAL_COUNT}장 중 한 장이 <span className="new-tag">NEW</span> 새 카드예요.{endedCards.map((c) => ` ${c.name}는 ${c.until}주차까지만 나왔어요.`).join("")}</li>
           <li><b>✨ 황금 카드</b>: 난이도 칸 옆의 "✨ 황금 카드"를 누르면 황금 카드 {DEAL_COUNT}장({goldNames.join(", ")})이 나와요. 특별한 도전 미션이고 <b>응모권은 도전과 같아요</b>({ticket("hard")}장).</li>
           <li><b>커피 쿠폰 추첨</b>: 그 주가 끝나면, 황금 카드를 하고 대상이 "카드와 같아요"로 인증한 마니또 중 <b>매주 {GOLD_DRAW.perWeek}명</b>을 뽑아 <b>{GOLD_DRAW.prize}</b>을 드려요({GOLD_DRAW.weeks.join("·")}주차, 송년회에서 발표하며 전달).</li>
           <li>황금 카드 {DEAL_COUNT}장 중 한 장은 돈이 안 드는 카드라, 돈을 쓰지 않아도 추첨 기회는 같아요. 비용 카드 +{R.costBonus}장은 그대로 3주 동안 한 번만이에요.</li>
