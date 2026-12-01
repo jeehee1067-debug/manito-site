@@ -2145,3 +2145,24 @@ test("단서 바로잡기: 버튼을 보일 칸, 알림의 칸·시각, 팝업 �
   // 새 컬렉션은 백업에도
   assert.ok(BACKUP_COLS.includes("clueFixes"));
 });
+
+import { CLUE_FIX_ANNOUNCE_ID, clueFixAnnounceText } from "../src/lib/clueFix.js";
+test("단서 바로잡기 안내(모든 참여자): 바로잡을 수 있다 + 공개될 때 사실과 다르면 불이익, 최종 지목 단계에는 '되도록 그 전에'를 뺀다", () => {
+  assert.equal(CLUE_FIX_ANNOUNCE_ID, "cluefix-1");
+  const run = clueFixAnnounceText(PHASE.RUNNING);
+  assert.match(run.warn, /불이익/);
+  assert.equal(run.go, "profile");
+  assert.ok(run.items.some((x) => x.includes("되도록 12/8(화) 12:00 최종 지목 시작 전에")), run.items.join(" / "));
+  const guess = clueFixAnnounceText(PHASE.GUESSING);
+  assert.ok(!guess.items.some((x) => x.includes("되도록")), "최종 지목이 시작된 뒤에는 그 전에 고치라는 말을 뺀다");
+  assert.ok(guess.items.some((x) => x.includes("최종 지목이 끝나기 전까지")));
+});
+
+import { NOTE_MAX } from "../src/lib/constants.js";
+test("보안 규칙의 쪽지 글자 수(deliveries·angelGifts message)가 NOTE_MAX와 같다", () => {
+  const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const limits = [...rules.matchAll(/shortStr\(request\.resource\.data\.message, (\d+)\)/g)].map((m) => Number(m[1]));
+  assert.equal(limits.length, 2, "deliveries와 angelGifts 두 곳");
+  limits.forEach((n) => assert.equal(n, NOTE_MAX));
+  assert.equal(NOTE_MAX, 2000);
+});

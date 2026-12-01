@@ -36,7 +36,7 @@ async function tokenOf(email) {
   // 사람이 볼 사진이라 2배 해상도로 연다(그 밖에는 helpers.cjs maker와 같다)
   const mk = async (label, viewport = { width: 420, height: 900 }) => {
     const ctx = await b.newContext({ viewport, deviceScaleFactor: 2 });
-    await ctx.addInitScript(() => { try { localStorage.setItem("manito:adminFull", "1"); } catch {} });
+    await ctx.addInitScript(() => { try { localStorage.setItem("manito:adminFull", "1"); if (!localStorage.getItem("manito:announceSeen")) localStorage.setItem("manito:announceSeen", '["*"]'); } catch {} });
     const page = await ctx.newPage();
     page.on("dialog", (d) => { dialogs.push(d.message()); d.accept(); });
     page.on("console", (m) => (m.type() === "error" || m.type() === "warning") && !m.text().includes("TUNNEL") && errs.push(`[${label}] ${m.text().slice(0, 160)}`));

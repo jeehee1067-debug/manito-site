@@ -50,7 +50,7 @@ service cloud.firestore {
     // 게시된 규칙의 버전 확인용. 운영 화면이 이 경로를 읽어 보고, 거부되면 "콘솔의 규칙이 예전 것"이라고 알려 준다.
     // 화면이 쓰는 경로·값의 모양을 바꿀 때 src/lib/constants.js의 RULES_VERSION과 같이 올린다.
     match /rulesVersion/{v} {
-      allow get: if isAdmin() && v == '20261201';
+      allow get: if isAdmin() && v == '20261202';
     }
 
     // ── 설정 ──────────────────────────────────────────────────────────────
@@ -493,7 +493,8 @@ service cloud.firestore {
         && request.resource.data.receiverPid == myReceiver()
         && request.resource.data.slot is int
         && request.resource.data.slot >= 1 && request.resource.data.slot <= week()
-        && shortStr(request.resource.data.message, 500)
+        // 쪽지 글자 수: src/lib/constants.js NOTE_MAX와 같아야 한다(규칙 20261202에서 500 → 2000, 실황 중계 카드처럼 긴 쪽지)
+        && shortStr(request.resource.data.message, 2000)
         && (request.resource.data.get('code', null) == null
             || (request.resource.data.code is string && request.resource.data.code.size() == 4))
         // 완료 알림(mission·praise)은 지금 열린 주차만(지난 주차는 마감). 추가 쪽지(note)는 완료한 지난 주차에도 된다.
@@ -888,7 +889,7 @@ service cloud.firestore {
         && request.resource.data.k in [1, 2]
         && id == request.resource.data.receiverPid + '_' + string(request.resource.data.k)
         && shortStr(request.resource.data.text, 100) && request.resource.data.text.trim().size() >= 2
-        && shortStr(request.resource.data.message, 500)
+        && shortStr(request.resource.data.message, 2000)
         && request.resource.data.createdAt == request.time;
       allow update: if linked() && phase() >= 1 && phase() <= 2
         && resource.data.receiverPid == myPid()
