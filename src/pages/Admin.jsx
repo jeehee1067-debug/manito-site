@@ -7,7 +7,7 @@ import { forgetFeed } from "../lib/feedCache.js";
 import { patchFeedDigest } from "../lib/feedDigest.js";
 import { useApp } from "../App.jsx";
 import { HowTag, Panel } from "../ui.jsx";
-import { PHASE, PHASES, CARD_HOW, CLUE_COUNT, LEVEL_LABEL, MAIL_DOMAIN, PART_HINT_IDX, PRAISE_SLOT, REVIEW_EDITS_MAX, RULES_VERSION } from "../lib/constants.js";
+import { PHASE, PHASES, CARD_HOW, CLUE_COUNT, LEVEL_LABEL, MAIL_DOMAIN, PART_HINT_IDX, PRAISE_SLOT, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, RULES_VERSION } from "../lib/constants.js";
 import { SLOT_STATUS_LABEL, assignmentHealth, cardPicks, clueAnswers, codeProblems, cluesDoneSet, midGuessStats, pairRows, receiverCodesOf, sameCodes, unresolvedSlots } from "../lib/pairs.js";
 import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAssignments } from "../lib/assign.js";
 import { computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
@@ -324,6 +324,7 @@ function AdminFull() {
       {phase >= PHASE.RUNNING && <CardPicks />}
       {phase >= PHASE.RUNNING && <GoldDraw />}
       {phase >= PHASE.RUNNING && <MidGuesses />}
+      {phase >= PHASE.RUNNING && <ClueFixLog />}
       {phase >= PHASE.RUNNING && phase <= PHASE.SCORING && <Moderation />}
       {phase === PHASE.SCORING && <Scoring />}
       {phase >= PHASE.RUNNING && <Accounts />}
@@ -2195,6 +2196,45 @@ function Pairs() {
 // 주차마다 남긴 사람·맞힌 사람 수는 바로 보이고, 누가 누구를 골랐는지(= 짝이 드러남)는 "사람별 보기"를 눌러야 보인다.
 // 읽기: midGuesses 컬렉션(가입한 사람 수만큼)과 배정·명단(다른 패널과 같은 구독). "운영 자료 불러오기"를 눌렀을 때만(AdminFull).
 // 패널 제목에 "주차"를 넣지 않는다(E2E가 "주차" 패널을 제목으로 찾는다).
+// 단서 바로잡기 기록(사용자가 정함, 12/1: 거짓으로 적은 단서를 지금이라도 솔직하게 고칠 기회. 보안 규칙 20261201, lib/clueFix.js).
+// 마니또가 공개된 단서를 칸마다 한 번 바로잡으면 그 단서 문서에 prev(처음 공개된 답)·fixedAt이 남는다. 바로잡은 문서만 읽는다(보통 몇 건).
+// 누가 누구의 마니또인지 드러나므로 사람별 목록은 눌러야 보인다.
+function ClueFixLog() {
+  const { config } = useApp();
+  const roster = useFullRoster();
+  const assignments = useColl("assignments");
+  const [list, setList] = useState(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => onSnapshot(query(collection(db, "clues"), where("fixedAt", ">", new Date(0))),
+    (s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.idx < CLUE_COUNT)), () => setList([])), []);
+  if (!roster || !assignments || !list) return null;
+  const nameOfPid = (pid) => roster.find((r) => r.pid === pid)?.name || "(알 수 없음)";
+  const giverOf = Object.fromEntries(Object.entries(assignments).map(([g, a]) => [a.receiverPid, g]));
+  const rows = list
+    .filter((c) => (c.ver ?? 0) === (config.assignVer ?? 0))
+    .sort((a, b) => (b.fixedAt?.seconds || 0) - (a.fixedAt?.seconds || 0));
+  const when = (t) => (t?.toDate ? t.toDate().toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+  return (
+    <Panel title={`단서 바로잡기 기록 (${rows.length}건)`}>
+      <p className="small">
+        마니또가 이미 공개된 단서를 사실대로 바로잡은 칸이에요. 미션 진행·최종 지목 단계에 칸마다 한 번만 할 수 있고(내 프로필 탭 "사실과 다르면 바로잡기"),
+        바로잡으면 대상에게 "내 마니또가 단서를 바로잡았어요" 팝업이 뜨고 추리 보드에 바뀐 답과 처음 공개된 답이 같이 보여요.
+        아직 공개되지 않은 칸은 지금처럼 그냥 고치면 되고 알림도 없어요.
+      </p>
+      {rows.length > 0 && <button type="button" className="text-btn" onClick={() => setShown(!shown)}>{shown ? "사람별 목록 접기" : "사람별 보기 (누가 누구의 마니또인지 보여요)"}</button>}
+      {shown && (
+        <ul className="plain small">
+          {rows.map((c) => (
+            <li key={c.id}>
+              {nameOfPid(giverOf[c.receiverPid])} → {nameOfPid(c.receiverPid)} · {c.idx + 1}번 {PROFILE_QUESTIONS[c.idx]?.q}: "{c.prev ?? ""}" → "{c.answer}" <span className="muted">({when(c.fixedAt)})</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 function MidGuesses() {
   const { config } = useApp();
   const roster = useFullRoster();

@@ -3,6 +3,7 @@ import {
   arrayRemove, arrayUnion, collection, doc, getDoc, increment, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase.js";
+import { fixStamp, fixedSlots } from "../lib/clueFix.js";
 import { forgetFeed } from "../lib/feedCache.js";
 import { useApp } from "../App.jsx";
 import { Avatar, Dialogue, Giver, HowTag, Panel, RoleNote } from "../ui.jsx";
@@ -198,10 +199,13 @@ function ToManito({ myPid }) {
     if (!window.confirm(`${week}주차 한마디는 보내면 고칠 수 없어요(이번 주 남은 횟수 ${left}번). 보낼까요?\n\n"${message}"`)) return;
     setBusy(true);
     setError("");
+    // 입력 칸은 보내기 전에 비운다: 보낸 글은 서버가 받기 전에도 위에 바로 보이는데, 서버 응답 뒤에 비우면
+    // 그사이 이어서 쓴 다음 한마디가 지워졌다(E2E fun.cjs가 가끔 실패하던 원인). 실패하면 되돌려 놓는다.
+    setText("");
     try {
       await setDoc(doc(db, "toManito", toManitoId(myPid, week, nextK)), { receiverPid: myPid, slot: week, message, createdAt: serverTimestamp() });
-      setText("");
     } catch {
+      setText((t) => t || message);
       setError(nextK > 1
         ? "보내지 못했어요. 운영진에게 규칙 게시를 확인해 달라고 알려 주세요(한마디를 주차마다 여러 번 보내려면 새 규칙이 필요해요)."
         : "보내지 못했어요. 이번 주에 이미 보냈거나 보낼 수 없는 단계예요.");
@@ -625,36 +629,47 @@ function MyPost({ r, note = null }) {
 }
 
 function Clues({ myPid, partsInUse, hintOpen, hintPart, active = true }) {
-  const { config } = useApp();
+  const { config, clueFix } = useApp();
   const released = Math.min(config.cluesReleased || 0, CLUE_COUNT);
-  const [clues, setClues] = useState({});
+  const [clues, setClues] = useState({}); // 칸 → { answer, prev, fixed } 또는 null(빈 칸)
   const cluesRef = useRef(clues);
   cluesRef.current = clues;
+  const readClue = (i) => getDoc(doc(db, "clues", `${myPid}_${i}`))
+    .then((s) => setClues((p) => ({ ...p, [i]: s.exists() ? { answer: s.data().answer, prev: s.data().prev ?? null, fixed: Boolean(s.data().fixedAt) } : null })))
+    .catch(() => setClues((p) => ({ ...p, [i]: null })));
   // 공개된 칸을 읽는다. 탭은 숨겨 둔 채 남아 있으므로, 다시 보일 때는 아직 비어 있던 칸만 다시 읽는다
   // (공개 뒤에 마니또가 늦게 프로필을 채우면 보이게. 예전에는 탭에 들어올 때마다 전부 다시 읽었다)
   useEffect(() => {
     if (!active) return;
-    for (let i = 0; i < released; i++) {
-      if (cluesRef.current[i]) continue;
-      getDoc(doc(db, "clues", `${myPid}_${i}`))
-        .then((s) => setClues((p) => ({ ...p, [i]: s.exists() ? s.data().answer : null })))
-        .catch(() => setClues((p) => ({ ...p, [i]: null })));
-    }
-  }, [myPid, released, active]);
+    for (let i = 0; i < released; i++) if (!cluesRef.current[i]) readClue(i);
+  }, [myPid, released, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 마니또가 단서를 바로잡으면(알림 시각이 바뀌면) 바로잡은 칸만 다시 읽는다(lib/clueFix.js)
+  const fixAt = fixStamp(clueFix);
+  useEffect(() => {
+    if (!fixAt) return;
+    for (const i of fixedSlots(clueFix, released)) readClue(i);
+  }, [fixAt, released]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <Panel title={`단서 ${released} / ${CLUE_COUNT}`}>
+    <Panel title={`단서 ${released} / ${CLUE_COUNT}`} id="clues">
       <p className="small">
         <Giver>내 마니또</Giver>의 프로필 답변이에요. 매주 금요일 2개씩 공개돼요({clueScheduleText()}).
         {partsInUse && " 최종 지목이 열리면 마지막 단서로 마니또의 파트가 공개돼요."}
       </p>
       <ol className="clues">
-        {PROFILE_QUESTIONS.map(({ q }, i) => (
-          <li key={i} className={i < released ? "open" : "closed"}>
-            <span className="clue-q">{q}</span>
-            <span className="clue-a">{i < released ? clues[i] ?? "아직 마니또가 프로필을 안 채웠어요" : "잠김"}</span>
-          </li>
-        ))}
+        {PROFILE_QUESTIONS.map(({ q }, i) => {
+          const c = clues[i];
+          return (
+            <li key={i} className={i < released ? (c?.fixed ? "open is-fixed" : "open") : "closed"}>
+              <span className="clue-q">{q}</span>
+              <span className="clue-a">
+                {i < released ? c?.answer ?? "아직 마니또가 프로필을 안 채웠어요" : "잠김"}
+                {i < released && c?.fixed && <span className="fix-tag">바로잡음</span>}
+              </span>
+              {i < released && c?.fixed && c.prev && <span className="clue-prev small">처음 공개된 답: {c.prev}</span>}
+            </li>
+          );
+        })}
         {partsInUse && (
           <li className={hintOpen ? "open part-hint" : "closed"}>
             <span className="clue-q">마지막 단서 · 내 마니또의 파트는?</span>
