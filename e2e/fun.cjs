@@ -230,6 +230,7 @@ const step = (s) => console.log("▶", s);
   step("수호천사: 지원 순서 → 2주차를 열 때 자동 연결(운영자가 고르지 않음, 자기 미션을 안 한 지원자는 건너뜀) → 미션 → 받는 사람 확인");
   // 1주차 미션을 한 마니또는 가나뿐이다. 받은 게 없는 사람은 가나의 대상을 뺀 모두
   const ANGEL = "가나";
+  const PART = { 가나: "가파트", 다라: "나파트", 마바: "가파트", 사아: "나파트" };
   const LAZY = NAMES.find((n) => n !== "가나"); // 자기 1주차 미션을 안 한 사람이 먼저 지원한다
   let X; // 자동으로 연결된 받는 사람
   {
@@ -267,6 +268,9 @@ const step = (s) => console.log("▶", s);
     assert.equal(m[2], ANGEL);
     assert.equal(m[3], "2", "가나는 두 번째로 지원했지만 연결됨(첫 번째 지원자는 자기 미션을 안 해서 건너뜀)");
     assert.ok(X !== ANGEL && giverOf[X] !== "가나", `받은 게 없는 사람(${X})에게 연결`);
+    // 받는 사람과 다른 파트인 지원자를 먼저(12/1): 가나(가파트)가 도울 수 있는 사람은 나파트 한 명과 마바(가파트) — 나파트에게 먼저
+    assert.equal(PART[X], "나파트", `다른 파트에게 먼저 연결(${X})`);
+    assert.ok(!line.includes("같은 파트"), line);
     const q2 = await panel.locator(".angel-queue li").allInnerTexts();
     assert.match(q2[0], /1주차까지 자기 미션을 다 하지 않아 건너뜀/);
     assert.ok(q2[1].includes(`연결됨 → ${X}`), q2[1]);
@@ -280,9 +284,12 @@ const step = (s) => console.log("▶", s);
     const line2 = (await panel.locator("li.row-item").first().innerText()).replace(/\s+/g, " ");
     X = line2.match(/^(\S+) ← 수호천사 (\S+) \(지원 2번째/)[1];
     assert.ok(X !== first && X !== ANGEL && giverOf[X] !== "가나", line2);
+    // 다른 파트로 채울 수 없으면(넘긴 짝은 다시 안 붙음) 같은 파트에게 붙고, 운영 화면에 "같은 파트"로 보인다
+    assert.equal(X, "마바", line2);
+    assert.ok(line2.includes("같은 파트"), line2);
     assert.equal(await panel.locator("li.row-item").count(), 1, "연결은 여전히 한 쌍");
     assert.ok(await panel.getByRole("button", { name: "지금 순서대로 연결 (0쌍)" }).isDisabled(), `넘긴 짝(${first} ← ${ANGEL})은 다시 붙지 않는다`);
-    console.log(`  "연결 풀고 다음 순번으로": ${first}에게는 다시 붙지 않고, ${ANGEL}은(는) 순서대로 ${X}에게 연결됨`);
+    console.log(`  "연결 풀고 다음 순번으로": ${first}(다른 파트)에게는 다시 붙지 않고, ${ANGEL}은(는) 같은 파트인 ${X}에게 연결됨(다른 파트를 먼저, 없으면 같은 파트)`);
     // 수호천사 연결 팝업: 연결된 지원자에게 어느 탭에서나 한 번 뜬다(받는 사람 이름은 쓰지 않는다). 연결을 풀고 다시 붙어도 지금 연결된 사람 기준으로 한 번
     {
       const pop = a.locator(".gold-pop.is-angel");

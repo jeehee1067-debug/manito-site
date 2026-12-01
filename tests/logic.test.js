@@ -1008,26 +1008,58 @@ test("수호천사 연결: 먼저 지원한 순서대로, 본인·그 사람의 
   const volunteers = { F: { active: true, at: at(10) }, E: { active: true, at: at(20) }, A: { active: true, at: at(30) }, B: { active: true, at: at(40) }, C: { active: true, at: at(50) } };
   const m = matchAngels({ rows, volunteers, week: 2, people: angelPeople });
   // F·E는 가장 먼저 지원했지만 자기 1주차 미션을 안 해서 건너뛴다. A는 받는 사람 본인이라 A에게는 못 붙고 다음 차례(F)에게 간다
-  assert.deepEqual(m, [{ receiverPid: "A", angelPid: "B", order: 4 }, { receiverPid: "F", angelPid: "A", order: 3 }]);
+  assert.deepEqual(m, [{ receiverPid: "A", angelPid: "B", order: 4, samePart: false }, { receiverPid: "F", angelPid: "A", order: 3, samePart: false }]);
   // E가 뒤늦게 1주차 미션을 하면(F는 받았으니 대상에서 빠지고) 그때부터 E도 연결될 수 있다
   const late = angelRows({ A: [1], B: [1], C: [1], D: [1], E: [1] });
-  assert.deepEqual(matchAngels({ rows: late, volunteers, week: 2, people: angelPeople }), [{ receiverPid: "A", angelPid: "E", order: 2 }]);
+  assert.deepEqual(matchAngels({ rows: late, volunteers, week: 2, people: angelPeople }), [{ receiverPid: "A", angelPid: "E", order: 2, samePart: false }]);
   // 그 사람의 마니또는 수호천사가 될 수 없다: A의 마니또 F가 자기 미션을 했더라도(그러면 A는 받았으니 대상이 아니다) — 대상 C로 확인
   const rowsC = angelRows({ A: [1], C: [1], D: [1], E: [1], F: [1] }); // B가 안 해서 C가 받은 게 없다
   const onlyB = matchAngels({ rows: rowsC, volunteers: { B: { active: true, at: at(1) } }, week: 2, people: angelPeople });
   assert.deepEqual(onlyB, [], "B는 자기 미션도 안 했고, C의 마니또이기도 하다");
   // 한 사람에게 한 명씩: 이미 연결된 지원자는 다시 쓰지 않고, 이미 수호천사가 있는 사람은 대상이 아니다
   const again = matchAngels({ rows, volunteers, week: 2, people: angelPeople, angels: { A: { angelPid: "B" } } });
-  assert.deepEqual(again, [{ receiverPid: "F", angelPid: "A", order: 3 }]);
+  assert.deepEqual(again, [{ receiverPid: "F", angelPid: "A", order: 3, samePart: false }]);
   // 운영자가 "다음 순번으로" 넘긴 짝은 다시 붙지 않는다
   const skipped = matchAngels({ rows, volunteers, week: 2, people: angelPeople, skips: { A: ["B"] } });
-  assert.deepEqual(skipped, [{ receiverPid: "A", angelPid: "C", order: 5 }, { receiverPid: "F", angelPid: "A", order: 3 }]);
+  assert.deepEqual(skipped, [{ receiverPid: "A", angelPid: "C", order: 5, samePart: false }, { receiverPid: "F", angelPid: "A", order: 3, samePart: false }]);
   // 3주차: 1·2주차를 모두 한 지원자만
   const w3 = angelRows({ A: [1], B: [1, 2], C: [1, 2], D: [1, 2] });
   assert.deepEqual(matchAngels({ rows: w3, volunteers, week: 3, people: angelPeople }).map((x) => x.angelPid), ["B", "C"], "A는 2주차를 안 해서 건너뛴다");
   // 운영 화면 표시: 순서와 상태
   assert.deepEqual(angelQueueStatus({ rows, volunteers, week: 2, people: angelPeople, angels: { A: { angelPid: "B" } } }).map((v) => `${v.order}${v.pid}:${v.state}`),
     ["1F:own", "2E:own", "3A:waiting", "4B:linked", "5C:waiting"]);
+});
+
+test("수호천사 연결: 받는 사람과 다른 파트인 지원자를 먼저, 같은 파트는 남은 사람에게만(12/1)", () => {
+  // 2주차, 1주차를 한 마니또: A, B, C, D → 받은 게 없는 사람은 A, F
+  const rows = angelRows({ A: [1], B: [1], C: [1], D: [1] });
+  const parts = (map) => angelPeople.map((p) => ({ ...p, part: map[p.pid] }));
+  const ring = parts({ A: "가파트", B: "나파트", C: "가파트", D: "나파트", E: "가파트", F: "나파트" });
+  const vol = (list) => Object.fromEntries(list.map((pid, i) => [pid, { active: true, at: at(10 * (i + 1)) }]));
+  // 예전에는 A ← C(같은 파트), F ← B(같은 파트)였다. 이제는 둘 다 다른 파트로 바꿔 붙인다
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C", "B"]), week: 2, people: ring }),
+    [{ receiverPid: "A", angelPid: "B", order: 2, samePart: false }, { receiverPid: "F", angelPid: "C", order: 1, samePart: false }]);
+  // 같은 파트 지원자는 순서가 빨라도 일단 건너뛴다: A에게 다른 파트(D, 2번째)가 있으면 C(1번째, 같은 파트)는 남는다
+  const fHas = { F: { angelPid: "Z" } };
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C", "D"]), week: 2, people: ring, angels: fHas }),
+    [{ receiverPid: "A", angelPid: "D", order: 2, samePart: false }]);
+  // 다른 파트 지원자가 없으면 같은 파트라도 붙인다(띄어쓰기·대소문자만 다른 파트 이름은 같은 파트)
+  const loose = parts({ A: "Ga 파트", C: "ga파트" });
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C"]), week: 2, people: loose, angels: fHas }),
+    [{ receiverPid: "A", angelPid: "C", order: 1, samePart: true }]);
+  // 파트가 비어 있으면 다른 파트로 본다
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C"]), week: 2, people: parts({ A: "가파트" }), angels: fHas }),
+    [{ receiverPid: "A", angelPid: "C", order: 1, samePart: false }]);
+  // 앞 사람이 고른 자리를 옮겨서라도 다른 파트 짝을 늘린다: B(다파트)는 A·F 둘 다 되고 D(나파트)는 A만 다른 파트
+  //   앞에서부터 그냥 붙이면 A ← B, F ← D(같은 파트)가 되지만, B를 F로 옮기면 둘 다 다른 파트
+  const three = parts({ A: "가파트", B: "다파트", D: "나파트", F: "나파트" });
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["B", "D"]), week: 2, people: three }),
+    [{ receiverPid: "A", angelPid: "D", order: 2, samePart: false }, { receiverPid: "F", angelPid: "B", order: 1, samePart: false }]);
+  // 먼저 지원한 사람이 붙을 수 있으면 뒤 사람보다 먼저 붙는다: 받는 사람이 한 명(A)이고 다른 파트 지원자가 둘이면 앞 사람
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["D", "B"]), week: 2, people: three, angels: fHas }).map((x) => x.angelPid), ["D"]);
+  // 본인·그 사람의 마니또·넘긴 짝·자기 미션을 안 한 지원자는 2단계(같은 파트)에서도 건너뛴다
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C"]), week: 2, people: ring, angels: fHas, skips: { A: ["C"] } }), []);
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["E"]), week: 2, people: ring, angels: fHas }), [], "E는 자기 1주차를 안 했다");
 });
 
 test("보안 규칙의 추첨 칸 이름이 상품 설정과 같고, 카드 번호가 규칙의 난이도 표기와 맞는다", () => {

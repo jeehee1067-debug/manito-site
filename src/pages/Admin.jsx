@@ -1031,7 +1031,7 @@ function Running() {
         </div>
         <p className="small">
           주차를 올리면 그 주차 미션이 열려요. 3주차는 칭찬 카드예요. 2·3주차를 열 때, 그때까지 마니또에게 아무것도 받지 못한 사람에게
-          수호천사가 먼저 지원한 순서대로 자동 연결돼요.
+          수호천사가 먼저 지원한 순서대로(받는 사람과 다른 파트인 지원자 먼저) 자동 연결돼요.
         </p>
       </Panel>
 
@@ -1344,7 +1344,7 @@ function Moderation() {
 // 쪽지 검토: 익명 쪽지로 괴롭히는 일이 없게 운영자가 미션 중에도 쪽지를 본다(운영자는 참여하지 않는다).
 // 받는 사람이 신고한 쪽지(noteFlags)가 먼저 보이고, 가리면 받는 사람 화면에서 내용이 안 보인다.
 // 수호천사: 마니또가 아무것도 안 해서 받은 게 없는 사람에게, "수호천사 지원하기"를 누른 참여자를 몰래 연결한다.
-// 누구를 연결할지는 운영자가 고르지 않는다: 먼저 지원한 순서대로 자동으로 짝짓는다(기준은 src/lib/angels.js).
+// 누구를 연결할지는 운영자가 고르지 않는다: 먼저 지원한 순서대로, 받는 사람과 다른 파트인 지원자를 먼저 자동으로 짝짓는다(기준은 src/lib/angels.js).
 // 수호천사가 한 미션을 받는 사람이 확인하면 수호천사는 1건당 응모권 +1(최대 2), 받는 사람은 인증 입력으로 친다(scoring.js).
 
 // 지금 자료를 새로 읽어 angels.js의 기준대로 연결한다. 주차를 올릴 때(자동)와 "지금 순서대로 연결"에서 쓴다.
@@ -1372,7 +1372,11 @@ async function linkAngelsNow(week) {
   }
   return made;
 }
-const angelPeople = (roster) => roster.map((r) => ({ pid: r.pid, joined: Boolean(r.uid), dropout: Boolean(r.dropout), disqualified: Boolean(r.disqualified) }));
+const angelPeople = (roster) => roster.map((r) => ({ pid: r.pid, part: r.part || "", joined: Boolean(r.uid), dropout: Boolean(r.dropout), disqualified: Boolean(r.disqualified) }));
+const samePartOf = (roster) => {
+  const key = (pid) => String(roster.find((r) => r.pid === pid)?.part || "").replace(/\s+/g, "").toLowerCase();
+  return (a, b) => Boolean(key(a)) && key(a) === key(b);
+};
 const stampText = (t) => (t?.toDate ? t.toDate().toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 
 function Angels() {
@@ -1395,6 +1399,7 @@ function Angels() {
   const needy = needyReceivers({ rows, angels, week, people });
   const pending = matchAngels({ rows, volunteers, angels, week, people, skips }); // 지금 누르면 연결될 짝
   const giftsOf = (r) => [1, 2].map((k) => gifts[`${r}_${k}`]).filter(Boolean);
+  const samePart = samePartOf(roster);
   const STATE = { linked: (v) => `연결됨 → ${nameOf(v.receiverPid)}`, waiting: () => "대기", own: () => `${week - 1}주차까지 자기 미션을 다 하지 않아 건너뜀(하면 연결될 수 있어요)` };
 
   async function runNow() {
@@ -1431,6 +1436,7 @@ function Angels() {
       <p className="small">
         마니또가 미션을 안 해서 받은 게 없는 사람에게, 응모권을 더 받고 싶어 지원한 참여자를 몰래 연결해요. <b>누구를 연결할지는 운영자가 고르지 않아요.</b>
         {" "}2·3주차를 열 때, 그때까지 마니또의 완료 알림이 한 건도 없는 사람(가입했고 중도 이탈이 아닌 사람)에게 <b>먼저 지원한 순서대로</b> 자동 연결돼요.
+        {" "}<b>받는 사람과 다른 파트인 지원자를 먼저</b> 붙이고(같은 파트 지원자는 순서가 빨라도 일단 건너뜀), 다른 파트 지원자로 채우지 못한 사람에게만 같은 파트 지원자를 순서대로 붙여요.
         받는 사람 본인, 그 사람의 마니또, 닫힌 주차의 자기 미션을 다 하지 않은 지원자는 건너뛰고, 한 사람에게 한 명씩만 연결해요.
         수호천사가 한 미션을 받는 사람이 확인하면 수호천사는 1건당 응모권 +1(최대 2), 받는 사람은 인증 입력으로 쳐요(보상과 합쳐 최대 3이라 이중으로 받지 않아요).
         이 화면에 누가 누구를 돕는지 보이니 주의해 주세요.
@@ -1448,7 +1454,7 @@ function Angels() {
           </p>
           <div className="inline">
             <button className="pk-btn sm" disabled={busy || pending.length === 0} onClick={runNow}>지금 순서대로 연결 ({pending.length}쌍)</button>
-            {pending.length > 0 && <span className="small">연결될 짝: {pending.map((p) => `${nameOf(p.receiverPid)} ← ${nameOf(p.angelPid)}(지원 ${p.order}번째)`).join(", ")}</span>}
+            {pending.length > 0 && <span className="small">연결될 짝: {pending.map((p) => `${nameOf(p.receiverPid)} ← ${nameOf(p.angelPid)}(지원 ${p.order}번째${p.samePart ? ", 같은 파트" : ""})`).join(", ")}</span>}
           </div>
           <p className="small muted">주차를 열 때 자동으로 연결되므로 보통은 누를 일이 없어요. 그 뒤에 지원자가 생겼거나 자기 미션을 마친 지원자가 있을 때만 짝이 생겨요.</p>
         </>
@@ -1459,7 +1465,7 @@ function Angels() {
             const g = giftsOf(r);
             return (
               <li key={r} className="row-item">
-                <span>{nameOf(r)} ← 수호천사 {nameOf(a.angelPid)} <span className="small muted">({orderOf[a.angelPid] ? `지원 ${orderOf[a.angelPid]}번째` : "지금은 지원 취소·제외 상태"}, {stampText(a.at)} 연결)</span> · 미션 {g.length}건, 확인 {g.filter((x) => x.confirmed).length}건</span>
+                <span>{nameOf(r)} ← 수호천사 {nameOf(a.angelPid)} <span className="small muted">({orderOf[a.angelPid] ? `지원 ${orderOf[a.angelPid]}번째` : "지금은 지원 취소·제외 상태"}{samePart(r, a.angelPid) ? ", 같은 파트" : ""}, {stampText(a.at)} 연결)</span> · 미션 {g.length}건, 확인 {g.filter((x) => x.confirmed).length}건</span>
                 {g.map((x) => <p key={x.k} className="small">{x.k}번: {x.text}{x.message ? ` — "${x.message}"` : ""}{x.confirmed ? ` (확인: ${x.review})` : " (확인 대기)"}</p>)}
                 {running && g.length === 0 && <button className="text-btn" disabled={busy} onClick={() => passOn(r, a.angelPid)}>연결 풀고 다음 순번으로</button>}
               </li>
