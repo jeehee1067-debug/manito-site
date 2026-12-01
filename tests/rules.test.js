@@ -2128,3 +2128,48 @@ describe("단서 바로잡기: 공개된 단서를 칸마다 한 번, 대상 알
     await assertFails(getDoc(doc(p("p001"), "clues", "p002_6"))); // 마니또도 파트 단서(6번)는 못 읽음
   });
 });
+
+// 완료 되돌리기(규칙 20261203, Admin.jsx SlotReset): 기록 + 고른 카드·완료 표시 칸 지우기 + 완료 알림 지우기 + 완료 수를 한 묶음으로
+function resetSlot(db, pid, receiverPid, slot, { record = true, gm = {}, del = true, doneCount = 0 } = {}) {
+  const b = writeBatch(db);
+  if (record) b.set(doc(db, "meta", "slotResets"), { items: arrayUnion({ pid, receiverPid, slot, at: Date.now() }) }, { merge: true });
+  b.update(doc(db, "giverMissions", pid), { [`choices.${slot}`]: deleteField(), [`done.${slot}`]: deleteField(), ...gm });
+  if (del) b.delete(doc(db, "deliveries", `${receiverPid}_${slot}`));
+  if (doneCount != null) b.set(doc(db, "progress", pid), { doneCount }, { merge: true });
+  return b.commit();
+}
+
+describe("완료 되돌리기: 처음 운영자가 한 사람의 지금 열린 주차를 기록과 함께 (규칙 20261203)", () => {
+  beforeEach(() => seed({ admins: [ADMIN, CO] }));
+
+  test("완료한 이번 주차를 되돌리면 칸이 비고, 그 사람이 다시 고르고 완료할 수 있다", async () => {
+    await assertSucceeds(sendMission(p("p001"), 1));
+    await assertSucceeds(resetSlot(admin(), "p001", "p002", 1));
+    const gm = (await assertSucceeds(getDoc(doc(admin(), "giverMissions", "p001")))).data();
+    if ("1" in (gm.choices || {}) || "1" in (gm.done || {})) throw new Error("칸이 안 지워짐");
+    if ((await getDoc(doc(admin(), "deliveries", "p002_1"))).exists()) throw new Error("완료 알림이 남음");
+    await assertSucceeds(sendMission(p("p001"), 1)); // 다시 고르고 완료
+  });
+
+  test("3주차 칭찬 카드(칭찬만·카드)도 되돌리고 다시 보낼 수 있다", async () => {
+    await setPhase(1, { week: 3, cluesReleased: 6 });
+    await assertSucceeds(sendMission(p("p001"), 3, { message: "올해 정말 고마웠어요" })); // 칭찬만
+    await assertSucceeds(resetSlot(admin(), "p001", "p002", 3));
+    const gm = (await assertSucceeds(getDoc(doc(admin(), "giverMissions", "p001")))).data();
+    if ("3" in (gm.choices || {}) || "3" in (gm.done || {})) throw new Error("3주차 칸이 안 지워짐");
+    await assertSucceeds(sendMission(p("p001"), 3, { message: "다시 보내는 올해의 칭찬 한 줄" }));
+  });
+
+  test("공동 운영자·참여자·기록 없이·인증된 주차·지난 주차·단계 2·다른 칸은 거부", async () => {
+    await assertSucceeds(sendMission(p("p001"), 1));
+    await assertFails(resetSlot(as(CO), "p001", "p002", 1)); // 공동 운영자
+    await assertFails(resetSlot(p("p001"), "p001", "p002", 1)); // 참여자 본인
+    await assertFails(resetSlot(admin(), "p001", "p002", 1, { record: false })); // 기록 없이
+    await assertFails(resetSlot(admin(), "p001", "p002", 1, { gm: { [`notes.1`]: 3 } })); // 다른 칸까지
+    await assertFails(resetSlot(admin(), "p002", "p003", 1)); // p002의 1주차는 대상(p003)이 이미 인증함(B1B1)
+    await setPhase(1, { week: 2 });
+    await assertFails(resetSlot(admin(), "p001", "p002", 1)); // 지난 주차(마감)
+    await setPhase(2, { week: 3 });
+    await assertFails(resetSlot(admin(), "p001", "p002", 1));
+  });
+});
