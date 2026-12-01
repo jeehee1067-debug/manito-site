@@ -255,6 +255,26 @@ const runFail = (...args) => { try { run(...args); return null; } catch (e) { re
   {
     await admin.reload(); await H.tab(admin, "운영");
     await admin.getByText(/배정 점검: 정상이에요/).waitFor();
+    // 모두의 미션 진행(12/1 "2주차 미션 완료율 100퍼센트 아니야"): 운영자 화면이 다시 센 완료율에서 빠진 사람(Y)은
+    // 2주차부터 분모·분자에서 빠진다. 1주차는 Y도 참여 중이었으므로 4명 기준
+    {
+      const done = { 1: 0, 2: 0 }, active = { 1: NAMES.length, 2: NAMES.length - 1 };
+      for (const n of NAMES) {
+        const m = (await H.readDoc(`giverMissions/${pidOf[n]}`)).done || {};
+        if (m["1"] === true) done[1]++;
+        if (m["2"] === true && n !== Y) done[2]++;
+      }
+      const want = { 1: Math.round((done[1] / active[1]) * 100), 2: Math.round((done[2] / active[2]) * 100) };
+      let pg = null;
+      for (let k = 0; k < 60; k++) {
+        pg = (await H.readDoc("public/progress")).weeks || null;
+        if (pg && pg[1] === want[1] && pg[2] === want[2]) break;
+        await admin.waitForTimeout(250);
+      }
+      assert.deepEqual(pg, want, `완료율: 1주차 ${done[1]}/${active[1]}, 2주차 ${done[2]}/${active[2]}(${Y} 제외)`);
+      assert.notEqual(want[2], Math.round((done[2] / NAMES.length) * 100), "빠진 사람을 세었을 때와 다른 숫자라 확인이 의미 있다");
+      console.log(`  모두의 미션 진행: 1주차 ${want[1]}%(${done[1]}/${active[1]}), 2주차 ${want[2]}%(${done[2]}/${active[2]} — 빠진 ${Y}는 2주차부터 뺌)`);
+    }
     const pairs = H.panel(admin, "짝 현황");
     assert.match(await pairs.locator("h2").innerText(), /짝 현황 \(3쌍\)/);
     await pairs.getByRole("button", { name: "짝 현황 보기" }).click();

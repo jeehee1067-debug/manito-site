@@ -3,9 +3,9 @@
 // 출력에는 이름·누가 누구의 마니또인지·파트별 숫자를 넣지 않는다. 참여 정도는 비율(%)로만(사용자가 정함, 11/24: "몇 명 중 몇 명이 아니라 비율로").
 // 후기는 익명 피드에 이미 공개된 글 중 공감 많은 순(가린 글·무효 글 제외). 그래도 글에 이름이 들어 있을 수 있으니 보내기 전에 사람이 읽어 본다.
 import { MISSION_CARDS, cardHow, findCard } from "../../src/lib/constants.js";
-import { progressPercents } from "../../src/lib/progress.js";
+import { activePercents } from "../../src/lib/progress.js";
 import { midGuessStats } from "../../src/lib/pairs.js";
-import { slotPairs } from "../../src/lib/handover.js";
+import { handoverItems, slotPairs } from "../../src/lib/handover.js";
 import { goldCount, isGoldChoice } from "../../src/lib/gold.js";
 import { GOLD_DRAW, TICKET_RULES as R } from "../../src/config/prizes.js";
 
@@ -40,11 +40,17 @@ export function computeReport(backup, { week = 1, topN = 3, reviewChars = 0 } = 
   const missions = C.giverMissions || {};
   const doneIn = (k) => Object.values(missions).filter((m) => m?.done?.[k] === true).length;
 
-  // 미션 완료율: 사이트의 "모두의 미션 진행"과 같은 식(progressDigest.js: 완료 표시가 있는 마니또 수 ÷ 가입한 사람 수)
-  // — 참여자가 내 미션 탭에서 본 숫자와 같게. 다음 주차(지금 진행 중)도 같이 센다.
+  // 미션 완료율: 사이트의 "모두의 미션 진행"과 같은 식(progress.js activePercents: 완료 표시가 있는 마니또 수 ÷ 그 주차에 참여 중이던 가입자 수,
+  // 중도 이탈자는 빠진 주차부터 뺀다 — 12/1) — 참여자가 내 미션 탭에서 본 숫자와 같게. 다음 주차(지금 진행 중)도 같이 센다.
   const joinedAll = roster.filter((r) => r.uid).length;
   const next = week < 3 ? String(week + 1) : null;
-  const pcts = progressPercents(joinedAll, { [w]: doneIn(w), ...(next ? { [next]: doneIn(next) } : {}) });
+  const pcts = activePercents({
+    joined: joinedAll,
+    done: { [w]: doneIn(w), ...(next ? { [next]: doneIn(next) } : {}) },
+    drops: roster.filter((r) => r.uid && r.dropout),
+    missions,
+    items: handoverItems(C.meta?.handover),
+  });
 
   // 고른 카드: 그 주차를 완료한 마니또의 카드
   const done = Object.entries(missions).filter(([, m]) => m?.done?.[w] === true);
