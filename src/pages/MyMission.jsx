@@ -219,7 +219,7 @@ export default function MyMission({ active = true }) {
           {fromReceiver.map((m) => (
             <Dialogue key={m.id} speaker={`내 대상 · ${m.slot}주차`} tone="gold"><p>{m.message}</p></Dialogue>
           ))}
-          <p className="small muted">답하고 싶으면 완료한 주차의 "쪽지 더 보내기"를 써 보세요. 정체가 들키지 않게 조심!</p>
+          <p className="small muted">답하고 싶으면 "쪽지 더 보내기"(완료 전이면 "완료 전에 쪽지 먼저 보내기")를 써 보세요. <b>꼭 답하지 않아도 되고, 정체를 지키려고 사실과 다르게 답해도 돼요</b>(단서는 사실대로, 특정한 다른 사람인 척은 하지 않기).</p>
         </Panel>
       )}
 

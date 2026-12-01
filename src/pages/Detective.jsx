@@ -216,7 +216,7 @@ function ToManito({ myPid }) {
 
   return (
     <Panel title="마니또에게 한마디" id="to-manito">
-      <p className="small"><Giver>내 마니또</Giver>에게만 보여요. 주차마다 {TO_MANITO_MAX}번까지, 200자까지. 고맙다는 말도, 받았다는 인사도, "혹시 ○○파트세요?" 같은 찔러보기도 좋아요. 마니또는 쪽지로 답할 수 있어요.</p>
+      <p className="small"><Giver>내 마니또</Giver>에게만 보여요. 주차마다 {TO_MANITO_MAX}번까지, 200자까지. 고맙다는 말도, 받았다는 인사도, "혹시 ○○파트세요?" 같은 찔러보기도 좋아요. 마니또는 쪽지로 답할 수 있어요. <b>마니또의 답은 사실이 아닐 수도 있어요</b>(정체를 지키려고 장난으로 답할 수 있어요). 믿을 수 있는 정보는 단서뿐이에요.</p>
       {ordered.map((m) => (
         <Dialogue key={m.id} speaker={`나 → 마니또 · ${m.slot}주차`}><p>{m.message}</p></Dialogue>
       ))}
