@@ -1731,6 +1731,18 @@ test("모두의 미션 진행: 완료율만 적고 보인다(인원 수 없음),
   assert.deepEqual(progressPercents(54, { 1: 49, 2: 13 }), { 1: 91, 2: 24 });
   assert.deepEqual(progressPercents(3, { 1: 5 }), { 1: 100 }, "100%를 넘지 않게");
   assert.deepEqual(progressPercents(0, { 1: 0 }), {}, "가입한 사람이 없으면 적지 않음");
+  // 중도 이탈자는 빠진 주차부터 분모·분자에서 뺀다(12/1: "2주차 미션 완료율 100퍼센트 아니야")
+  const { activeInWeek, activePercents } = await import("../src/lib/progress.js");
+  const items = [{ left: "y", giver: "x", receiver: "z", fromSlot: 2 }];
+  assert.equal(activeInWeek({ pid: "y", uid: "u", dropout: true }, 1, items), true, "빠지기 전 주차는 참여 중");
+  assert.equal(activeInWeek({ pid: "y", uid: "u", dropout: true }, 2, items), false, "빠진 주차부터는 아님");
+  assert.equal(activeInWeek({ pid: "q", uid: "u", dropout: true }, 1, items), false, "기록 없이 중도 이탈 표시만 있으면 모든 주차에서 뺀다");
+  assert.equal(activeInWeek({ pid: "a", uid: null }, 1, items), false, "가입 안 한 사람");
+  // 실제 2주차 모양: 가입 51명 중 1명이 2주차부터 빠졌고(1주차는 완료), 1주차 완료 50·2주차 완료 50(나머지 전원)
+  const pc = activePercents({ joined: 51, done: { 1: 50, 2: 50, 3: 7 }, drops: [{ pid: "y", uid: "u", dropout: true }], missions: { y: { done: { 1: true } } }, items });
+  assert.deepEqual(pc, { 1: 98, 2: 100, 3: 14 }, "1주차 50/51, 2주차 50/50, 3주차 7/50");
+  const pq = activePercents({ joined: 4, done: { 1: 2 }, drops: [{ pid: "q", uid: "u", dropout: true }], missions: { q: { done: { 1: true } } }, items: [] });
+  assert.deepEqual(pq, { 1: 33 }, "기록 없는 중도 이탈자가 1주차를 완료했어도 분자·분모에서 같이 뺀다(1 ÷ 3)");
   const at = { toDate: () => new Date(2026, 10, 24, 14, 5) };
   const v = progressView({ v: 2, weeks: { 1: 91, 2: 24 }, at }, 2);
   assert.deepEqual({ ...v, at: v.at.getMinutes() }, { week: 2, pct: 24, past: [{ week: 1, pct: 91 }], at: 5 });
@@ -1809,8 +1821,8 @@ test("결산 숫자: 완료율은 사이트 식, 인증·쪽지·공감·후기�
     midGuesses: { b: { guesses: { 1: "a" } }, c: { guesses: { 1: "a" } } },
   } };
   const r = computeReport(backup, { week: 1 });
-  assert.equal(r.completion, 50, "완료 2 ÷ 가입 4(uid 있는 사람, 사이트 progressPercents와 같음)");
-  assert.equal(r.nextCompletion, 25, "2주차 지금까지 1 ÷ 4");
+  assert.equal(r.completion, 67, "완료 2 ÷ 참여 중인 가입자 3(uid 있고 중도 이탈 아님 — 사이트 activePercents와 같음)");
+  assert.equal(r.nextCompletion, 33, "2주차 지금까지 1 ÷ 3");
   assert.equal(r.verifiedPct, 50, "완료한 a·b 중 대상 b만 인증(c의 인증은 무효)");
   assert.equal(r.notes, 2, "가린 쪽지·빈 쪽지·다른 주차 제외");
   assert.equal(r.likes, 8, "가린 글·무효 글·다음 주차 글 제외");
@@ -1840,6 +1852,8 @@ test("결산 숫자: 중도 이탈로 이어 붙인 짝은 그 주차의 짝으�
     redemptions: { K1: { receiverPid: "b", slot: 1 }, K2: { receiverPid: "c", slot: 2 } },
   } };
   assert.equal(computeReport(backup, { week: 1 }).verifiedPct, 50, "1주차 a의 대상은 b(인증함), c의 대상 a는 인증 안 함");
+  assert.equal(computeReport(backup, { week: 1 }).completion, 67, "1주차는 b도 참여 중: 완료 a·c 2 ÷ 3");
+  assert.equal(computeReport(backup, { week: 2 }).completion, 50, "2주차부터 b는 빠짐: 완료 a 1 ÷ 참여 중 a·c 2(b까지 세면 33%)");
   const r2 = computeReport(backup, { week: 2 });
   assert.equal(r2.verifiedPct, 100, "2주차 a의 대상은 c(인증함)");
   assert.deepEqual(r2.gold, { drawn: true, nextCount: 8 }, "2주차에 2명만 뽑혀 남은 3자리가 3주차로");
