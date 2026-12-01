@@ -20,7 +20,7 @@ export default function ClueFixPopup({ uid, fix, phase, released, go }) {
   const btn = useRef(null);
   const stamp = fixStamp(fix);
   const show = on && stamp > seen && fixedSlots(fix, released).length > 0;
-  useEffect(() => { if (show) btn.current?.focus(); }, [show]);
+  useEffect(() => { if (show) btn.current?.focus({ preventScroll: true }); }, [show]);
   if (!show) return null;
 
   const t = clueFixText(fix, released);

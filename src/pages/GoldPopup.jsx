@@ -36,7 +36,7 @@ export default function GoldPopup({ myPid, uid }) {
     return () => offs.forEach((off) => off());
   }, [tried, myPid]);
   const item = tried && draws && wins ? goldPopups({ missions, draws, wins, seen })[0] : null;
-  useEffect(() => { if (item) btn.current?.focus(); }, [item?.week, item?.won]);
+  useEffect(() => { if (item) btn.current?.focus({ preventScroll: true }); }, [item?.week, item?.won]);
   if (!item) return null;
 
   const close = () => {

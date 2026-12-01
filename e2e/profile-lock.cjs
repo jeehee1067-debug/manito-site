@@ -92,8 +92,25 @@ const H = require("./helpers.cjs");
   await H.tab(g, "규칙");
   await g.getByRole("button", { name: "📝 운영진 안내 다시 보기" }).click();
   await ann.getByText("단서는 사실대로, 지금 바로잡을 수 있어요").waitFor();
-  await ann.getByRole("button", { name: "확인", exact: true }).click();
-  await ann.waitFor({ state: "detached" });
+  // 낮은 화면(12/1 "폴드에서 팝업을 끌 수 없다"): 폴드 커버 화면에 주소창이 보이는 크기. 팝업이 화면보다 길어도
+  // 처음에는 제목이 보이고(위가 잘리지 않음), 바탕을 내려 버튼을 누를 수 있어야 한다(예전에는 위아래가 잘리고 스크롤이 안 됐다)
+  {
+    const vp = g.viewportSize();
+    await g.setViewportSize({ width: 360, height: 650 });
+    await g.waitForTimeout(300);
+    const box = await ann.boundingBox();
+    assert.ok(box.height > 650, `안내 팝업이 이 화면보다 길다(${Math.round(box.height)}px) — 스크롤 확인이 의미 있게`);
+    assert.ok(box.y >= 0, `처음에는 팝업 위(제목)가 보인다(y=${Math.round(box.y)})`);
+    const before = await g.evaluate(() => window.scrollY);
+    await g.screenshot({ path: require("node:path").join(__dirname, "shots", "cluefix", "0b-announce-small-top.png") });
+    await ann.getByRole("button", { name: "확인", exact: true }).scrollIntoViewIfNeeded();
+    await g.screenshot({ path: require("node:path").join(__dirname, "shots", "cluefix", "0c-announce-small-bottom.png") });
+    assert.ok(await g.evaluate(() => document.querySelector(".gold-pop-backdrop").scrollTop) > 0, "바탕이 스크롤된다");
+    assert.equal(await g.evaluate(() => window.scrollY), before, "뒤 화면은 움직이지 않는다");
+    await ann.getByRole("button", { name: "확인", exact: true }).click();
+    await ann.waitFor({ state: "detached" });
+    await g.setViewportSize(vp);
+  }
   await g.reload(); await H.tab(g, "규칙"); await g.waitForTimeout(1200);
   assert.equal(await g.locator(".gold-pop.is-announce").count(), 0, "다시 보기로 연 뒤에도 저절로는 안 뜬다");
   // 운영자 계정: 저절로는 안 뜨고, 규칙 탭 다시 보기로 미리 볼 수 있다(내 프로필 버튼 없음)
