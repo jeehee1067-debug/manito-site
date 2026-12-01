@@ -140,6 +140,7 @@ const H = require("./helpers.cjs");
   await log.getByRole("button", { name: /사람별 보기/ }).click();
   await log.locator("li", { hasText: `가나 → ${target["가나"]} · 1번` }).getByText(`"${ans["가나"][0]}" → "${fix1}"`).waitFor();
   await log.locator("li", { hasText: `가나 → ${target["가나"]} · 4번` }).getByText(`"${ans["가나"][3]}" → "바로잡은 진짜 답"`).waitFor();
+  await log.screenshot({ path: require("node:path").join(SHOTS, "4-admin-log.png") });
   console.log("두 번째 칸(4번)을 바로잡자 알림이 다시 뜨고 두 칸(4번 '이번에 바뀜'), 운영 화면 '단서 바로잡기 기록 (2건)'에 처음 답 → 바뀐 답");
   console.log("콘솔 오류·경고", errs.length, "건"); errs.slice(0, 5).forEach((e) => console.log("  ", e));
   await b.close();
