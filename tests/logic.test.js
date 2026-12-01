@@ -1862,7 +1862,7 @@ test("결산 그림·메일(2주차): 3주차 소식과 달라진 점, 이름·�
     assert.ok(!/같은 파트|다른 파트/.test(t), "참여자에게 파트 이야기를 하지 않는다");
     assert.ok(!t.includes("맞혔어요"), "맞힌 사람이 0명이면 적지 않는다");
   }
-  assert.ok(CHANGES_AFTER[2]().some((c) => c.title.includes("2주차까지만")), "3주차에서 빠진 카드");
+  assert.ok(!CHANGES_AFTER[2]().some((c) => c.title.includes("2주차까지만")), "방탈출 쪽지가 빠진 것은 알리지 않는다(사용자가 정함 12/1)");
   assert.equal(CHANGES_AFTER[1], undefined, "1주차 결산(11/26)은 예전 그대로");
 });
 
