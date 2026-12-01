@@ -4,7 +4,7 @@
 //    한 묶음으로 프로필(answers·fixed) + 단서(clues/{대상}_{칸}: prev = 처음 공개된 답, fixedAt) + 대상 알림(clueFixes/{대상})을 쓴다.
 //  - 대상: 어느 탭에서나 팝업(ClueFixPopup.jsx), 추리 보드 단서 칸에 "바로잡음"과 처음 공개된 답(Detective.jsx).
 // 여기에는 Firestore를 부르는 코드가 없다(tests/logic.test.js).
-import { CLUE_COUNT, PHASE, PROFILE_QUESTIONS } from "./constants.js";
+import { CLUE_COUNT, PHASE, PROFILE_QUESTIONS, SCHEDULE, shortDate } from "./constants.js";
 
 // 알림 문서의 시각(ms). Firestore Timestamp·{ seconds }·숫자 모두 받는다
 export function fixStamp(fix) {
@@ -46,5 +46,30 @@ export function clueFixText(fix, released) {
     note: "추리 보드 단서 칸에서 바뀐 답과 처음 공개된 답을 같이 볼 수 있어요.",
     goLabel: "추리 보드에서 보기",
     go: "detective",
+  };
+}
+
+// 모든 참여자에게 한 번 띄우는 운영진 안내(사용자가 정함, 12/1: "거짓으로 작성한 분들이 계실 경우 수정할 수 있게 되었다는 알림,
+// 공개됐을 때 거짓일 경우 불이익을 받을 수 있다는 알림"). 누가 거짓으로 썼는지 모르므로 모두에게 같은 글(ClueFixAnnounce.jsx).
+// 미션 진행·최종 지목 단계(바로잡을 수 있는 동안)에만. 최종 지목이 시작된 뒤에는 "되도록 그 전에"를 빼고 보인다.
+export const CLUE_FIX_ANNOUNCE_ID = "cluefix-1";
+export function clueFixAnnounceText(phase) {
+  const close = SCHEDULE.find((e) => e.kind === "close");
+  const start = close ? `${shortDate(close.date)}${close.time ? ` ${close.time}` : ""}` : "";
+  return {
+    kicker: "운영진 안내",
+    emoji: "📝",
+    title: "사실과 다른 단서, 지금 바로잡을 수 있어요",
+    lead: "프로필 단서는 사실대로 답하는 것이 규칙이에요. 혹시 사실과 다르게 적은 단서가 있다면 지금 바로잡아 주세요.",
+    items: [
+      "이미 공개된 단서: 내 프로필 탭의 \"사실과 다르면 바로잡기\"로 칸마다 한 번 고칠 수 있어요. 내 대상에게는 \"단서를 바로잡았다\"는 알림만 가고 내 이름은 나오지 않아요.",
+      "아직 공개되지 않은 단서: 공개 전까지 내 프로필 탭에서 그냥 고치고 저장하면 돼요(알림 없음).",
+      phase === PHASE.RUNNING && start
+        ? `최종 지목이 끝나기 전까지 고칠 수 있어요. 되도록 ${start} 최종 지목 시작 전에 고쳐 주세요.`
+        : "최종 지목이 끝나기 전까지 고칠 수 있어요.",
+    ],
+    warn: "송년회에서 마니또가 공개될 때 단서가 사실과 다르면 불이익을 받을 수 있어요.",
+    goLabel: "내 프로필에서 확인하기",
+    go: "profile",
   };
 }

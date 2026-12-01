@@ -22,6 +22,7 @@ import GoldPopup from "./pages/GoldPopup.jsx";
 import AngelPopup from "./pages/AngelPopup.jsx";
 import HandoverPopup from "./pages/HandoverPopup.jsx";
 import ClueFixPopup from "./pages/ClueFixPopup.jsx";
+import ClueFixAnnounce from "./pages/ClueFixAnnounce.jsx";
 import { Garland, XmasFooter } from "./xmas.jsx";
 import { Icon, TAB_ICON } from "./icons.jsx";
 import { Giver, Panel } from "./ui.jsx";
@@ -576,6 +577,7 @@ function Session({ user, logout }) {
         {ctx.myPid && <GoldPopup myPid={ctx.myPid} uid={user.uid} />}
         {ctx.myPid && <AngelPopup myPid={ctx.myPid} uid={user.uid} phase={config.phase} go={setTab} />}
         {ctx.myPid && <HandoverPopup myPid={ctx.myPid} uid={user.uid} phase={config.phase} go={setTab} />}
+        {ctx.myPid && <ClueFixAnnounce uid={user.uid} phase={config.phase} go={setTab} />}
         {ctx.myPid && <ClueFixPopup uid={user.uid} fix={clueFix} phase={config.phase} released={config.cluesReleased || 0} go={setTab} />}
         {ctx.myPid && <ReminderBar myPid={ctx.myPid} config={config} inbox={inbox} current={current} go={setTab} modNew={modItems.filter((m) => !seen.mod.includes(m.id)).length} crowd={crowd} />}
         {/* 예약(자동 진행) 실행기: 운영자·공동 운영자의 화면이 열려 있는 동안 예약 시각이 지난 작업을 실행한다 */}

@@ -70,6 +70,25 @@ const H = require("./helpers.cjs");
   assert.deepEqual(seen.slice(0, 4), ans["마바"].slice(0, 4));
   console.log(`늦게 쓴 마바의 단서 1~4번이 대상(${target["마바"]})에게 보임`);
 
+  // ── 모든 참여자에게 한 번 뜨는 운영진 안내(12/1): 바로잡을 수 있다 + 공개될 때 사실과 다르면 불이익 ──
+  // (다른 검증 스크립트는 helpers가 이 안내를 끈다. 여기서는 빈 목록으로 바꿔 실제처럼 띄운다)
+  await g.evaluate(() => localStorage.setItem("manito:announceSeen", "[]"));
+  await g.reload();
+  const ann = g.locator(".gold-pop.is-announce");
+  await ann.getByText("사실과 다른 단서, 지금 바로잡을 수 있어요").waitFor();
+  await ann.getByText("송년회에서 마니또가 공개될 때 단서가 사실과 다르면 불이익을 받을 수 있어요.").waitFor();
+  await ann.getByText(/되도록 12\/8\(화\) 12:00 최종 지목 시작 전에/).waitFor();
+  {
+    const SH = require("node:path").join(__dirname, "shots", "cluefix");
+    require("node:fs").mkdirSync(SH, { recursive: true });
+    await g.screenshot({ path: require("node:path").join(SH, "0-announce-popup.png") });
+  }
+  await ann.getByRole("button", { name: "내 프로필에서 확인하기" }).click();
+  await g.locator("nav.tabs button.is-on", { hasText: "내 프로필" }).waitFor();
+  await g.reload(); await g.locator(".profile-q").first().waitFor(); await g.waitForTimeout(1200);
+  assert.equal(await g.locator(".gold-pop.is-announce").count(), 0, "한 번 본 안내는 다시 안 뜬다");
+  console.log("가나: 운영진 안내 팝업 '사실과 다른 단서, 지금 바로잡을 수 있어요' + '공개될 때 사실과 다르면 불이익' → '내 프로필에서 확인하기'로 내 프로필, 새로 고쳐도 다시 안 뜸");
+
   // ── 단서 바로잡기(12/1): 공개된 칸을 칸마다 한 번, 대상에게 팝업 + 추리 보드에 "바로잡음"과 처음 답 ──
   const tg = u[target["가나"]];
   await tg.goto(H.BASE + "#detective"); await tg.reload();

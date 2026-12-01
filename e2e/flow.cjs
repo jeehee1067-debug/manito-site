@@ -56,7 +56,8 @@ async function readDoc(path) {
 }
 async function newUser(browser, label, { adminFull = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 420, height: 900 }, deviceScaleFactor: 1 });
-  if (adminFull) await ctx.addInitScript(() => { try { localStorage.setItem("manito:adminFull", "1"); } catch {} }); // 검증용: 미션 단계에서 새로 연 운영 화면도 바로 다 보이게(실제 기본은 "운영 자료 불러오기"를 눌러야 함)
+  if (adminFull) await ctx.addInitScript(() => { try { localStorage.setItem("manito:adminFull", "1"); } catch {} });
+  await ctx.addInitScript(() => { try { if (!localStorage.getItem("manito:announceSeen")) localStorage.setItem("manito:announceSeen", '["*"]'); } catch {} }); // 모든 참여자 안내 팝업(단서 바로잡기)은 profile-lock.cjs에서만 확인 // 검증용: 미션 단계에서 새로 연 운영 화면도 바로 다 보이게(실제 기본은 "운영 자료 불러오기"를 눌러야 함)
   const page = await ctx.newPage();
   page.on("dialog", (d) => { dialogsSeen.push(d.message()); d.accept(); });
   page.on("console", (m) => {
