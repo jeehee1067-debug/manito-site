@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { collection, doc, getDoc, increment, onSnapshot, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { useApp, Loading } from "../App.jsx";
-import { CARD_HOW, cardFlow, cardHow, DROP_TIP, DROP_TIP_SHORT, EXTRA_NOTES_MAX, FIRST_CLUE_DATE, PROFILE_DUE, shortDate, LEVEL_LABEL, MISSION_CARDS, PHASE, PRAISE_SLOT, SCHEDULE, SPEND_GUIDE_WON, scheduleLabel, todayYmd, weekDeadline, deadlinePassed, isGoldCard, isNewCard } from "../lib/constants.js";
+import { CARD_HOW, cardFlow, cardHow, DROP_TIP, DROP_TIP_SHORT, EXTRA_NOTES_MAX, NOTE_MAX, FIRST_CLUE_DATE, PROFILE_DUE, shortDate, LEVEL_LABEL, MISSION_CARDS, PHASE, PRAISE_SLOT, SCHEDULE, SPEND_GUIDE_WON, scheduleLabel, todayYmd, weekDeadline, deadlinePassed, isGoldCard, isNewCard } from "../lib/constants.js";
 import { DEAL_COUNT, dealCards, goldDeal } from "../lib/cards.js";
 import { isGoldChoice } from "../lib/gold.js";
 import { syncClues } from "../lib/sync.js";
@@ -538,8 +538,9 @@ function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, note
                 : how === "site" ? "쪽지 (이 글이 미션이에요 · 익명으로 전달)"
                   : "쪽지 (선택 · 둔 곳을 알려 주세요, 익명으로 전달)"}
             </span>
-            <textarea className="pk-input" rows={3} maxLength={500} value={message} onChange={(e) => setMessage(e.target.value)}
+            <textarea className="pk-input" rows={how === "site" && !isPraise ? 6 : 3} maxLength={NOTE_MAX} value={message} onChange={(e) => setMessage(e.target.value)}
               placeholder={isPraise ? "올해 고마웠던 점, 멋있었던 순간" : how === "site" ? "카드 내용대로 쪽지를 써 주세요. 이 글이 내 대상에게 가요" : "예: 분석실 신발장 맨 위 칸을 확인해 보세요"} />
+            <span className="small muted note-count">{message.length} / {NOTE_MAX}자</span>
           </label>
           {!isPraise && how !== "site" && (
             <label className="check">
@@ -683,8 +684,9 @@ function MoreNotes({ slot, myPid, receiverPid, receiverName, code, sent, showCod
         <form className="stack" onSubmit={send}>
           <label>
             <span className="panel-label">{receiverName}에게 {pre ? "먼저 보내는" : "더 보내는"} 쪽지 (익명, 남은 횟수 {left})</span>
-            <textarea className="pk-input" rows={3} maxLength={500} value={text} onChange={(e) => setText(e.target.value)}
+            <textarea className="pk-input" rows={4} maxLength={NOTE_MAX} value={text} onChange={(e) => setText(e.target.value)}
               placeholder={pre ? "예: 마니또 카페 메뉴판 — 1) 아메리카노 2) 유자차 3) 초코 과자. '마니또에게 한마디'로 주문해 주세요!" : "예: 둘째 날 응원이에요. 오늘도 힘내세요!"} />
+            <span className="small muted note-count">{text.length} / {NOTE_MAX}자</span>
           </label>
           {showCode && (
             <label className="check">
@@ -814,7 +816,7 @@ function AngelMission({ receiverPid, active = true }) {
             </label>
             <label>
               <span className="panel-label">쪽지 (선택, 익명으로 전달)</span>
-              <textarea className="pk-input" rows={2} maxLength={500} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="예: 오늘 하루도 힘내세요!" />
+              <textarea className="pk-input" rows={2} maxLength={NOTE_MAX} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="예: 오늘 하루도 힘내세요!" />
             </label>
             <button className="pk-btn main sm" disabled={busy}>수호천사 미션 완료 알리기</button>
           </form>

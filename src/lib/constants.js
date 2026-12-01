@@ -48,6 +48,9 @@ export const DROP_TIP_SHORT = "실물 미션도 어렵지 않아요. 사무실�
 // 완료한 주차에 "쪽지 더 보내기"로 보낼 수 있는 추가 쪽지 수(주차마다). 3일 연속 쪽지 카드를 할 수 있게 둔 것이라 넉넉히 잡았다.
 // firestore.rules에도 같은 숫자(5)가 적혀 있다(giverMissions.notes와 쪽지 문서 ID 순번으로 센다). 바꾸면 규칙도 같이 고칠 것 — npm test가 같은지 확인한다.
 export const EXTRA_NOTES_MAX = 5;
+// 마니또 쪽지 글자 수(완료 알림·칭찬·추가 쪽지·완료 전 쪽지, 수호천사 미션 쪽지). 사용자가 정함, 12/1: "스포츠 실황 중계 카드 같은 건 글자 수 제한이 너무 적다"
+// (500 → 2000). firestore.rules의 deliveries·angelGifts message 길이와 같아야 한다 — npm test가 확인한다.
+export const NOTE_MAX = 2000;
 
 // 행사 일정(참여자 화면 "이번 주 할 일"과 규칙 탭에 보인다). 바꾸면 화면에 바로 반영된다.
 // 주차를 올리고 단서를 공개하는 것은 운영자가 그날 운영 탭에서 직접 누른다(자동으로 바뀌지 않음).
@@ -122,7 +125,7 @@ export const MAIL_LINK = "@mail";
 
 // 게시돼 있어야 하는 보안 규칙 버전. firestore.rules의 rulesVersion과 같아야 한다.
 // 규칙에서 화면이 쓰는 경로·값의 모양을 바꿀 때 양쪽을 같이 올린다. 운영 화면이 이 값으로 "콘솔의 규칙이 예전 것"인지 확인해 알려 준다.
-export const RULES_VERSION = "20261201";
+export const RULES_VERSION = "20261202";
 // 마니또에게 한마디: 주차마다 보낼 수 있는 수(사용자가 정함, 11/27: "이번 주 한마디를 다 써서 선물 여부를 알릴 수가 없다" —
 // 마니또 카페 주문·받았다는 인사·찔러보기를 한 번에 다 할 수 없어서 1번 → 3번). firestore.rules의 toManito 문서 ID(_2·_3)와 같아야 한다(npm test).
 export const TO_MANITO_MAX = 3;

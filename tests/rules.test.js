@@ -1281,7 +1281,7 @@ describe("앱 흐름: 참여자 화면", () => {
   test("완료 알림은 내 대상에게만, 미션 진행 단계에만, 지금 열린 주차만, 종류에 맞는 주차로만", async () => {
     const db = p("p001");
     await assertFails(sendMission(db, 1, { receiverPid: "p003" }));
-    await assertFails(sendMission(db, 1, { message: "가".repeat(501) }));
+    await assertFails(sendMission(db, 1, { message: "가".repeat(2001) })); // 쪽지는 2000자까지(규칙 20261202, NOTE_MAX)
     await assertFails(sendMission(db, 2)); // 1주차인데 2주차 완료 알림
     await assertFails(sendMission(db, 3, { message: "미리 보내는 칭찬 카드" }));
     await assertFails(sendMission(db, 1, { kind: "praise", message: "1주차에 보내는 칭찬 카드예요" })); // 1주차에 칭찬 카드
@@ -1924,6 +1924,13 @@ describe("보안 점검에서 막은 것: 위조·권한 넘기", () => {
     await assertFails(updateDoc(doc(p("p002"), "angelGifts", "p002_1"), ok));
     await setPhase(2);
     await assertSucceeds(updateDoc(doc(p("p002"), "angelGifts", "p002_1"), ok));
+  });
+
+  test("마니또 쪽지는 2000자까지(규칙 20261202): 완료 알림·추가 쪽지·완료 전 쪽지", async () => {
+    const db = p("p001");
+    await assertSucceeds(sendMission(db, 1, { message: "가".repeat(2000) }));
+    await assertFails(sendNote(db, 1, 1, { message: "가".repeat(2001) }));
+    await assertSucceeds(sendNote(db, 1, 1, { message: "가".repeat(2000) }));
   });
 
   test("큰 값을 넣을 수 없다: 진행 상황·프로필·제외한 용의자 목록", async () => {

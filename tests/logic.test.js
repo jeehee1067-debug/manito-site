@@ -2157,3 +2157,12 @@ test("단서 바로잡기 안내(모든 참여자): 바로잡을 수 있다 + �
   assert.ok(!guess.items.some((x) => x.includes("되도록")), "최종 지목이 시작된 뒤에는 그 전에 고치라는 말을 뺀다");
   assert.ok(guess.items.some((x) => x.includes("최종 지목이 끝나기 전까지")));
 });
+
+import { NOTE_MAX } from "../src/lib/constants.js";
+test("보안 규칙의 쪽지 글자 수(deliveries·angelGifts message)가 NOTE_MAX와 같다", () => {
+  const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const limits = [...rules.matchAll(/shortStr\(request\.resource\.data\.message, (\d+)\)/g)].map((m) => Number(m[1]));
+  assert.equal(limits.length, 2, "deliveries와 angelGifts 두 곳");
+  limits.forEach((n) => assert.equal(n, NOTE_MAX));
+  assert.equal(NOTE_MAX, 2000);
+});
