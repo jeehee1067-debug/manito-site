@@ -1823,6 +1823,47 @@ test("결산 숫자: 완료율은 사이트 식, 인증·쪽지·공감·후기�
   const out = JSON.stringify(r);
   for (const n of ["가나", "다라", "마바", "사아", "자차", "ua", "P1"]) assert.ok(!out.includes(n), `결과에 ${n} 없음`);
   assert.equal(computeReport(backup, { week: 3 }).nextCompletion, null, "3주차 다음은 없음");
+  // 2주차 결산: 그 주차 후기만(1주차 결산의 후기가 다시 나오지 않게)
+  const r2 = computeReport(backup, { week: 2 });
+  assert.equal(r2.likes, 7, "2주차 글의 공감만");
+  assert.deepEqual(r2.topReviews, [{ text: "2주차 후기", likes: 7 }]);
+  assert.deepEqual(r2.gold, { drawn: false, nextCount: 5 }, "2주차 추첨 전, 3주차는 5명");
+});
+test("결산 숫자: 중도 이탈로 이어 붙인 짝은 그 주차의 짝으로 인증을 센다, 황금 카드 남은 자리는 다음 주로", () => {
+  // 원래 원 a → b → c → a. b가 2주차부터 빠져 a가 c를 맡는다(지금 짝 a → c → a)
+  const backup = { collections: {
+    roster: { a: { uid: "ua" }, b: { uid: "ub", dropout: true }, c: { uid: "uc" } },
+    assignments: { a: { receiverPid: "c" }, c: { receiverPid: "a" } },
+    meta: { handover: { items: [{ left: "b", giver: "a", receiver: "c", fromSlot: 2, at: 1 }] },
+      goldDraw: { weeks: { 2: { winners: ["WINNER1", "WINNER2"] } } } },
+    giverMissions: { a: { done: { 1: true, 2: true } }, c: { done: { 1: true } } },
+    redemptions: { K1: { receiverPid: "b", slot: 1 }, K2: { receiverPid: "c", slot: 2 } },
+  } };
+  assert.equal(computeReport(backup, { week: 1 }).verifiedPct, 50, "1주차 a의 대상은 b(인증함), c의 대상 a는 인증 안 함");
+  const r2 = computeReport(backup, { week: 2 });
+  assert.equal(r2.verifiedPct, 100, "2주차 a의 대상은 c(인증함)");
+  assert.deepEqual(r2.gold, { drawn: true, nextCount: 8 }, "2주차에 2명만 뽑혀 남은 3자리가 3주차로");
+  assert.ok(!JSON.stringify(r2).includes("WINNER"), "당첨자는 결과에 없음");
+});
+test("결산 그림·메일(2주차): 3주차 소식과 달라진 점, 이름·파트 이야기 없음", async () => {
+  const { mailText, renderHtml, CHANGES_AFTER } = await import("../tools/report/report.mjs");
+  const { NOTE_MAX: noteMax, TO_MANITO_MAX: toMax } = await import("../src/lib/constants.js");
+  const d = { week: 2, completion: 70, nextCompletion: 10, verifiedPct: 80, notes: 40, likes: 30, levelMix: { easy: 20, normal: 40, hard: 40, praise: 0 },
+    howMix: { real: 60, site: 40 }, goldPct: 15, popular: [], guessPct: 50, guessCorrect: 0, topReviews: [], gold: { drawn: true, nextCount: 5 } };
+  const mail = mailText(d);
+  const html = renderHtml(d);
+  for (const t of [mail, html]) {
+    assert.ok(t.includes("3주차"), "3주차 소식");
+    assert.ok(t.includes(noteMax.toLocaleString()), "쪽지 글자 수는 constants에서");
+    assert.ok(t.includes(`주마다 ${toMax}번`), "한마디 횟수는 constants에서");
+    assert.ok(t.includes("12/8(화) 11:00") && t.includes("12/8(화) 12:00"), "3주차 마감과 최종 지목 시작");
+    assert.ok(t.includes("불이익을 받을 수 있어요") && t.includes("불이익은 없어요"), "단서는 불이익 경고, 한마디는 불이익 없음");
+    assert.ok(!t.includes("사실과 다르게 답해도"), "사용자가 정함 12/1: 단정 짓지 않는다");
+    assert.ok(!/같은 파트|다른 파트/.test(t), "참여자에게 파트 이야기를 하지 않는다");
+    assert.ok(!t.includes("맞혔어요"), "맞힌 사람이 0명이면 적지 않는다");
+  }
+  assert.ok(CHANGES_AFTER[2]().some((c) => c.title.includes("2주차까지만")), "3주차에서 빠진 카드");
+  assert.equal(CHANGES_AFTER[1], undefined, "1주차 결산(11/26)은 예전 그대로");
 });
 
 // 중도 이탈로 짝 이어 붙이기(lib/handover.js, tools/handover): X → Y → Z에서 Y가 빠지고 X가 2주차부터 Z를 맡는다

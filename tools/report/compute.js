@@ -5,7 +5,9 @@
 import { MISSION_CARDS, cardHow, findCard } from "../../src/lib/constants.js";
 import { progressPercents } from "../../src/lib/progress.js";
 import { midGuessStats } from "../../src/lib/pairs.js";
-import { TICKET_RULES as R } from "../../src/config/prizes.js";
+import { slotPairs } from "../../src/lib/handover.js";
+import { goldCount, isGoldChoice } from "../../src/lib/gold.js";
+import { GOLD_DRAW, TICKET_RULES as R } from "../../src/config/prizes.js";
 
 const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 const ms = (t) => (t ? new Date(t).getTime() || 0 : 0); // 백업의 시각은 ISO 글자
@@ -27,7 +29,9 @@ const clip = (s, n) => {
 /**
  * backup: 전체 백업 JSON, week: 결산할 주차(1~3), topN: 실을 후기 수
  * 반환 { week, completion, nextCompletion(다음 주차 지금까지, 3주차면 null), verifiedPct, notes, likes, levelMix: { easy, normal, hard, praise } (%), howMix: { real, site } (%),
- *        popular: [{ title, level }] (많이 고른 순 3개), guessPct, guessCorrect, topReviews: [{ text, likes }] }
+ *        goldPct(완료한 미션 중 황금 카드 %), popular: [{ title, level }] (많이 고른 순 3개), guessPct, guessCorrect, topReviews: [{ text, likes }],
+ *        gold: { drawn(이 주차 추첨을 마쳤는지, 황금 카드 주차가 아니면 null), nextCount(다음 주차에 뽑을 인원, 다음 주차가 황금 카드 주차가 아니면 null) } }
+ * 짝은 중도 이탈 기록(meta/handover)으로 그 주차의 짝을 쓴다(CLAUDE.md "짝을 쓰는 계산을 새로 만들면 이 기록도 넘긴다").
  */
 export function computeReport(backup, { week = 1, topN = 3, reviewChars = 0 } = {}) {
   const C = backup?.collections || {};
@@ -45,6 +49,7 @@ export function computeReport(backup, { week = 1, topN = 3, reviewChars = 0 } = 
   // 고른 카드: 그 주차를 완료한 마니또의 카드
   const done = Object.entries(missions).filter(([, m]) => m?.done?.[w] === true);
   const choices = done.map(([, m]) => m.choices?.[w]).filter(Boolean);
+  const goldDone = choices.filter(isGoldChoice).length;
   const levelCount = Object.fromEntries(LEVELS.map((l) => [l, 0]));
   const howCount = { real: 0, site: 0 };
   const byCard = new Map();
@@ -64,16 +69,18 @@ export function computeReport(backup, { week = 1, topN = 3, reviewChars = 0 } = 
     .slice(0, 3)
     .map(([, v]) => ({ title: cardTitle(v.card), level: v.card.level }));
 
-  // 인증: 그 주차를 완료한 마니또 중 대상이 그 주차를 인증한(무효 아님) 비율
-  const receiverOf = Object.fromEntries(Object.entries(C.assignments || {}).map(([g, a]) => [g, a?.receiverPid]));
+  // 인증: 그 주차를 완료한 마니또 중 대상이 그 주차를 인증한(무효 아님) 비율. 대상은 그 주차의 짝(중도 이탈로 이어 붙였으면 바뀐 짝)
+  const handover = C.meta?.handover || null;
+  const at = slotPairs(C.assignments || {}, handover);
   const redeemed = new Set(Object.values(C.redemptions || {}).filter((r) => String(r.slot) === w && !r.voided).map((r) => r.receiverPid));
-  const verified = done.filter(([g]) => redeemed.has(receiverOf[g])).length;
+  const verified = done.filter(([g]) => redeemed.has(at.receiverAt(g, week))).length;
 
   // 쪽지: 그 주차에 오간 쪽지(완료 쪽지·칭찬·추가 쪽지, 빈 쪽지와 운영진이 가린 것 제외)
   const notes = Object.values(C.deliveries || {}).filter((d) => String(d.slot) === w && !d.hidden && String(d.message || "").trim()).length;
 
-  // 피드: 그 주차까지의 글이 받은 공감 합(가린 글·무효 글 제외)과 공감 많은 후기
-  const posts = Object.values(C.feed || {}).filter((f) => Number(f.slot) <= week && !f.hidden && !f.voided && String(f.review || "").trim());
+  // 피드: 그 주차 미션의 후기가 받은 공감 합(가린 글·무효 글 제외)과 공감 많은 후기.
+  // 그 주차 글만(12/1: 2주차 결산에 1주차 결산의 후기가 그대로 다시 나오지 않게. 1주차 결산은 예전과 같다)
+  const posts = Object.values(C.feed || {}).filter((f) => Number(f.slot) === week && !f.hidden && !f.voided && String(f.review || "").trim());
   const likes = posts.reduce((s, f) => s + (Number(f.likes) || 0), 0);
   const topReviews = posts
     .filter((f) => (Number(f.likes) || 0) > 0)
@@ -82,8 +89,16 @@ export function computeReport(backup, { week = 1, topN = 3, reviewChars = 0 } = 
     .map((f) => ({ text: clip(f.review, reviewChars), likes: Number(f.likes) || 0 }));
 
   // 주차별 추측: 운영 화면 "매주 남긴 마니또 추측"과 같은 계산(가입했고 중도 이탈이 아닌 사람 기준). 누가 맞혔는지는 넣지 않는다.
-  const g = midGuessStats({ midGuesses: C.midGuesses || {}, assignments: C.assignments || {}, roster, week }).summary.find((x) => x.week === week)
+  const g = midGuessStats({ midGuesses: C.midGuesses || {}, assignments: C.assignments || {}, roster, week, handover }).summary.find((x) => x.week === week)
     || { eligible: 0, guessed: 0, correct: 0 };
+
+  // 황금 카드 커피 쿠폰 추첨: 이 주차 추첨을 마쳤는지, 다음 주차에 몇 명을 뽑는지(앞 주에 대상이 모자라 남은 자리는 다음 주로 — gold.js goldCount).
+  // 당첨자·추첨 대상 수는 넣지 않는다(당첨자 이름은 송년회까지 비공개).
+  const draws = C.meta?.goldDraw?.weeks || {};
+  const gold = {
+    drawn: GOLD_DRAW.weeks.includes(week) ? Boolean(draws[w]) : null,
+    nextCount: next && GOLD_DRAW.weeks.includes(week + 1) ? goldCount(week + 1, draws) : null,
+  };
 
   return {
     week,
@@ -94,10 +109,12 @@ export function computeReport(backup, { week = 1, topN = 3, reviewChars = 0 } = 
     likes,
     levelMix: Object.fromEntries(LEVELS.map((l) => [l, pct(levelCount[l], levelTotal)])),
     howMix: { real: pct(howCount.real, howTotal), site: howTotal ? 100 - pct(howCount.real, howTotal) : 0 },
+    goldPct: pct(goldDone, choices.length),
     popular,
     guessPct: pct(g.guessed, g.eligible),
     guessCorrect: g.correct,
     topReviews,
+    gold,
   };
 }
 
