@@ -125,7 +125,7 @@ export const MAIL_LINK = "@mail";
 
 // 게시돼 있어야 하는 보안 규칙 버전. firestore.rules의 rulesVersion과 같아야 한다.
 // 규칙에서 화면이 쓰는 경로·값의 모양을 바꿀 때 양쪽을 같이 올린다. 운영 화면이 이 값으로 "콘솔의 규칙이 예전 것"인지 확인해 알려 준다.
-export const RULES_VERSION = "20261202";
+export const RULES_VERSION = "20261203";
 // 마니또에게 한마디: 주차마다 보낼 수 있는 수(사용자가 정함, 11/27: "이번 주 한마디를 다 써서 선물 여부를 알릴 수가 없다" —
 // 마니또 카페 주문·받았다는 인사·찔러보기를 한 번에 다 할 수 없어서 1번 → 3번). firestore.rules의 toManito 문서 ID(_2·_3)와 같아야 한다(npm test).
 export const TO_MANITO_MAX = 3;
