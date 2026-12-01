@@ -95,8 +95,13 @@ function fontCss(fontDir) {
 export function renderHtml(d, { fontDir, width = 1400 } = {}) {
   const info = nextInfo(d.week);
   const next = d.week + 1;
-  const levelBar = ["easy", "normal", "hard", "praise"].filter((l) => d.levelMix[l] > 0)
-    .map((l) => `<i class="lv-${l}" style="width:${d.levelMix[l]}%"><span>${esc(LEVEL_LABEL[l] || "칭찬")} ${d.levelMix[l]}%</span></i>`).join("");
+  // 막대 칸이 좁으면(12% 미만) 글자가 잘리므로 칸 안 글자를 빼고, 막대 아래에 모든 난이도 비율을 한 줄로 적는다(12/1: 쉬움 4%가 "움 4"로 잘림)
+  const levels = ["easy", "normal", "hard", "praise"].filter((l) => d.levelMix[l] > 0);
+  const lvText = (l) => `${LEVEL_LABEL[l] || "칭찬"} ${d.levelMix[l]}%`;
+  const narrow = levels.some((l) => d.levelMix[l] < 12);
+  const levelBar = levels
+    .map((l) => `<i class="lv-${l}" style="width:${d.levelMix[l]}%">${d.levelMix[l] < 12 ? "" : `<span>${esc(lvText(l))}</span>`}</i>`).join("");
+  const levelLegend = narrow ? `<p class="mix-legend">${levels.map((l) => `<span class="dot lv-${l}"></span>${esc(lvText(l))}`).join(" · ")}</p>` : "";
   const popular = d.popular.map((p, i) => `<li><b>${i + 1}</b><span class="lv-tag lv-${p.level}">${esc(LEVEL_LABEL[p.level] || "")}</span>${esc(p.title)}</li>`).join("");
   const reviews = d.topReviews.map((r, i) => `<div class="quote"><span class="rank">${i + 1}</span><p>“${esc(r.text)}”</p><span class="heart">♥ ${r.likes}</span></div>`).join("")
     || `<p class="muted">아직 공감을 받은 후기가 없어요.</p>`;
@@ -159,6 +164,8 @@ export function renderHtml(d, { fontDir, width = 1400 } = {}) {
   .two .card { margin-top:22px; }
   .mix { display:flex; height:46px; border:3px solid var(--ink); border-radius:10px; overflow:hidden; font-size:17px; }
   .mix i { display:flex; align-items:center; justify-content:center; color:#fff; font-style:normal; white-space:nowrap; overflow:hidden; }
+  .mix-legend { margin:8px 0 0; font-size:18px; } .mix-legend .dot { display:inline-block; width:14px; height:14px; border:2px solid var(--ink); border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  .mix-legend .lv-easy { background:#5fb37c; } .mix-legend .lv-normal { background: var(--blue); } .mix-legend .lv-hard { background: var(--red); } .mix-legend .lv-praise { background: var(--gold); }
   .mix .lv-easy { background:#5fb37c; } .mix .lv-normal { background: var(--blue); } .mix .lv-hard { background: var(--red); } .mix .lv-praise { background: var(--gold); color: var(--ink); }
   .how { margin:12px 0 0; font-size:20px; } .how b { color: var(--red); }
   .pop { list-style:none; margin:16px 0 0; padding:0; display:grid; gap:9px; font-size:20px; }
@@ -211,7 +218,7 @@ export function renderHtml(d, { fontDir, width = 1400 } = {}) {
   <div class="two">
     <section class="card">
       <h2>${icon("gift")}어떤 미션을 했을까?</h2>
-      <div class="mix">${levelBar}</div>
+      <div class="mix">${levelBar}</div>${levelLegend}
       <p class="how">실물 전달 <b>${d.howMix.real}%</b> · 사이트 쪽지 <b>${d.howMix.site}%</b>${d.goldPct > 0 ? ` · ✨ 황금 카드 <b>${d.goldPct}%</b>` : ""}</p>
       <ol class="pop">${popular}</ol>
     </section>
