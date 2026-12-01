@@ -2148,14 +2148,19 @@ test("단서 바로잡기: 버튼을 보일 칸, 알림의 칸·시각, 팝업 �
 
 import { CLUE_FIX_ANNOUNCE_ID, clueFixAnnounceText } from "../src/lib/clueFix.js";
 test("단서 바로잡기 안내(모든 참여자): 바로잡을 수 있다 + 공개될 때 사실과 다르면 불이익, 최종 지목 단계에는 '되도록 그 전에'를 뺀다", () => {
-  assert.equal(CLUE_FIX_ANNOUNCE_ID, "cluefix-1");
+  assert.equal(CLUE_FIX_ANNOUNCE_ID, "cluefix-2", "내용을 바꿔 이미 본 사람에게도 한 번 더(한마디 얼버무리기 추가)");
   const run = clueFixAnnounceText(PHASE.RUNNING);
+  const txt = (t) => t.items.map((x) => `${x.label}: ${x.text}`);
   assert.match(run.warn, /불이익/);
   assert.equal(run.go, "profile");
-  assert.ok(run.items.some((x) => x.includes("되도록 12/8(화) 12:00 최종 지목 시작 전에")), run.items.join(" / "));
+  assert.ok(txt(run).some((x) => x.includes("되도록 12/8(화) 12:00 최종 지목 시작 전에")), txt(run).join(" / "));
   const guess = clueFixAnnounceText(PHASE.GUESSING);
-  assert.ok(!guess.items.some((x) => x.includes("되도록")), "최종 지목이 시작된 뒤에는 그 전에 고치라는 말을 뺀다");
-  assert.ok(guess.items.some((x) => x.includes("최종 지목이 끝나기 전까지")));
+  assert.ok(!txt(guess).some((x) => x.includes("되도록")), "최종 지목이 시작된 뒤에는 그 전에 고치라는 말을 뺀다");
+  assert.ok(txt(guess).some((x) => x.includes("최종 지목이 끝나기 전까지")));
+  // 마니또에게 한마디: 정체를 바로 묻는 질문에는 얼버무려도 불이익 없음 — "사실과 다르게 답해도 된다"고 단정하지 않는다(12/1)
+  const hm = run.items.find((x) => x.label === "마니또에게 한마디");
+  assert.ok(hm && hm.text.includes("불이익은 없어요") && !hm.text.includes("사실과 다르게 답해도"), hm?.text);
+  assert.match(run.again, /다시 보기/);
 });
 
 import { NOTE_MAX } from "../src/lib/constants.js";

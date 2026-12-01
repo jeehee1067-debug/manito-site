@@ -75,7 +75,8 @@ const H = require("./helpers.cjs");
   await g.evaluate(() => localStorage.setItem("manito:announceSeen", "[]"));
   await g.reload();
   const ann = g.locator(".gold-pop.is-announce");
-  await ann.getByText("사실과 다른 단서, 지금 바로잡을 수 있어요").waitFor();
+  await ann.getByText("단서는 사실대로, 지금 바로잡을 수 있어요").waitFor();
+  await ann.getByText(/정체를 바로 묻는 질문을 받으면 답하지 않거나 얼버무려도 돼요\. 이때 답이 사실과 다르더라도 불이익은 없어요/).waitFor();
   await ann.getByText("송년회에서 마니또가 공개될 때 단서가 사실과 다르면 불이익을 받을 수 있어요.").waitFor();
   await ann.getByText(/되도록 12\/8\(화\) 12:00 최종 지목 시작 전에/).waitFor();
   {
@@ -87,7 +88,24 @@ const H = require("./helpers.cjs");
   await g.locator("nav.tabs button.is-on", { hasText: "내 프로필" }).waitFor();
   await g.reload(); await g.locator(".profile-q").first().waitFor(); await g.waitForTimeout(1200);
   assert.equal(await g.locator(".gold-pop.is-announce").count(), 0, "한 번 본 안내는 다시 안 뜬다");
-  console.log("가나: 운영진 안내 팝업 '사실과 다른 단서, 지금 바로잡을 수 있어요' + '공개될 때 사실과 다르면 불이익' → '내 프로필에서 확인하기'로 내 프로필, 새로 고쳐도 다시 안 뜸");
+  // 다시 보기: 규칙 탭 맨 위 버튼으로 언제든
+  await H.tab(g, "규칙");
+  await g.getByRole("button", { name: "📝 운영진 안내 다시 보기" }).click();
+  await ann.getByText("단서는 사실대로, 지금 바로잡을 수 있어요").waitFor();
+  await ann.getByRole("button", { name: "확인", exact: true }).click();
+  await ann.waitFor({ state: "detached" });
+  await g.reload(); await H.tab(g, "규칙"); await g.waitForTimeout(1200);
+  assert.equal(await g.locator(".gold-pop.is-announce").count(), 0, "다시 보기로 연 뒤에도 저절로는 안 뜬다");
+  // 운영자 계정: 저절로는 안 뜨고, 규칙 탭 다시 보기로 미리 볼 수 있다(내 프로필 버튼 없음)
+  await H.tab(admin, "규칙");
+  assert.equal(await admin.locator(".gold-pop.is-announce").count(), 0, "운영자에게는 저절로 안 뜬다");
+  await admin.getByRole("button", { name: "📝 운영진 안내 다시 보기" }).click();
+  const annA = admin.locator(".gold-pop.is-announce");
+  await annA.getByText("단서는 사실대로, 지금 바로잡을 수 있어요").waitFor();
+  assert.equal(await annA.getByRole("button", { name: "내 프로필에서 확인하기" }).count(), 0);
+  await annA.getByRole("button", { name: "확인", exact: true }).click();
+  await H.tab(admin, "운영");
+  console.log("가나: 운영진 안내 팝업(단서 바로잡기·불이익·한마디 얼버무려도 불이익 없음) → 내 프로필, 새로 고쳐도 다시 안 뜸 → 규칙 탭 '운영진 안내 다시 보기'로 다시 봄. 운영자도 규칙 탭에서 미리 보기");
 
   // ── 단서 바로잡기(12/1): 공개된 칸을 칸마다 한 번, 대상에게 팝업 + 추리 보드에 "바로잡음"과 처음 답 ──
   const tg = u[target["가나"]];
