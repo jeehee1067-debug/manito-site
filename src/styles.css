@@ -428,6 +428,11 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 .clue-q { font-size: 12px; color: var(--ink-soft); }
 .clue-a { font-size: 16px; font-weight: 700; }
 .clues li.closed .clue-a { font-weight: 400; color: #9a978a; }
+/* 단서 바로잡기(마니또가 공개된 단서를 고친 칸, lib/clueFix.js) */
+.clues li.is-fixed { box-shadow: 0 0 0 2px #7fb3e0; }
+.fix-tag { margin-left: 8px; font-size: 11px; font-weight: 700; color: #1f4f7a; background: #e3f0fb; border: 1px solid #7fb3e0; border-radius: 6px; padding: 0 6px; vertical-align: middle; }
+.clue-prev { color: var(--ink-soft); text-decoration: line-through; text-decoration-color: #b9b5a4; }
+.fix-box { margin-top: 6px; padding: 8px 10px; border: 2px dashed #7fb3e0; border-radius: 8px; background: #f3f8fd; display: grid; gap: 6px; }
 
 /* ---------- 용의자 보드 ---------- */
 .suspect-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin: 8px 0 12px; }

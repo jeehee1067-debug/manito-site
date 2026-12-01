@@ -2113,3 +2113,35 @@ test("메뉴판 카드 표시와 한마디로 답하기 알림", () => {
   assert.deepEqual(replyReminder({ inbox: [note], talks: [], week: 2, phase: PHASE.SETUP }), []);
   assert.deepEqual(replyReminder({ inbox: [{ ...note, hidden: true }], talks: [], week: 2, phase: P }), [], "운영진이 가린 쪽지는 아니다");
 });
+
+import { canFixClue, clueFixText, fixStamp, fixedSlots } from "../src/lib/clueFix.js";
+import { BACKUP_COLLECTIONS as BACKUP_COLS } from "../src/lib/backup.js";
+
+test("단서 바로잡기: 버튼을 보일 칸, 알림의 칸·시각, 팝업 글(이름·파트 없음)", () => {
+  const P = PHASE;
+  // 공개됐고, 답이 있고, 아직 안 바로잡았고, 미션 진행·최종 지목 단계일 때만
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "답", fixed: {} }), true);
+  assert.equal(canFixClue({ phase: P.GUESSING, released: 6, idx: 5, saved: "답", fixed: {} }), true);
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 4, saved: "답" }), false, "안 공개된 칸은 그냥 고친다");
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "  " }), false, "빈 칸은 늦게 채우기");
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "답", fixed: { 1: true } }), false, "한 번만");
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "답", fixed: { "1": true } }), false);
+  assert.equal(canFixClue({ phase: P.CLOSED, released: 6, idx: 1, saved: "답" }), false, "마감 뒤에는 안 된다");
+  assert.equal(canFixClue({ phase: P.SETUP, released: 0, idx: 0, saved: "답" }), false);
+  // 알림 문서
+  const fix = { last: 3, slots: { 0: true, 3: true, 9: true, 2: false }, at: { seconds: 100, nanoseconds: 5e6 } };
+  assert.deepEqual(fixedSlots(fix, 4), [0, 3], "공개된 칸·true만, 작은 순");
+  assert.deepEqual(fixedSlots(fix, 2), [0]);
+  assert.deepEqual(fixedSlots(null, 6), []);
+  assert.equal(fixStamp(fix), 100005);
+  assert.equal(fixStamp({ at: { toMillis: () => 42 } }), 42);
+  assert.equal(fixStamp({}), 0);
+  const t = clueFixText(fix, 6);
+  assert.equal(t.title, "내 마니또가 단서를 바로잡았어요");
+  assert.deepEqual(t.items, [`1번 · ${PROFILE_QUESTIONS[0].q}`, `4번 · ${PROFILE_QUESTIONS[3].q} (이번에 바뀜)`]);
+  assert.equal(t.go, "detective");
+  const all = [t.kicker, t.title, t.lead, t.note, ...t.items].join(" ");
+  assert.ok(!/파트|p\d{3}/.test(all), "팝업에 파트·사람 번호를 쓰지 않는다");
+  // 새 컬렉션은 백업에도
+  assert.ok(BACKUP_COLS.includes("clueFixes"));
+});

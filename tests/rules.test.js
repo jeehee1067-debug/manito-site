@@ -179,7 +179,8 @@ describe("1. 참여자는 남의 assignments·giverCodes·codes·clues·deliveri
     await assertSucceeds(getDoc(doc(p("p002"), "clues", "p002_1")));
     await assertFails(getDoc(doc(p("p002"), "clues", "p002_2"))); // cluesReleased = 2
     await assertFails(getDoc(doc(p("p003"), "clues", "p002_0")));
-    await assertFails(getDoc(doc(p("p001"), "clues", "p002_0"))); // 단서를 쓴 마니또도 못 읽음
+    await assertSucceeds(getDoc(doc(p("p001"), "clues", "p002_2"))); // 단서를 쓴 마니또는 자기 답을 읽는다(바로잡기 때 확인, 규칙 20261201)
+    await assertFails(getDoc(doc(p("p004"), "clues", "p002_0"))); // 대상의 대상(남)은 못 읽음
     await assertFails(getDocs(collection(p("p002"), "clues")));
   });
 
@@ -2049,5 +2050,74 @@ describe("중도 이탈 처리: 처음 운영자가 미션 진행 단계에 기�
     await assertFails(run(admin(), withCard));
     await setPhase(2);
     await assertFails(run(admin(), plan.ops)); // 최종 지목 단계
+  });
+});
+
+// 단서 바로잡기(규칙 20261201, Profile.jsx fixClue): 프로필 + 단서(prev·fixedAt) + 대상 알림(clueFixes)을 한 묶음으로
+function fixClue(db, idx, answer, { receiverPid = "p002", prev, alert = true, last, slots, profile = true, clue = {} } = {}) {
+  const b = writeBatch(db);
+  if (profile) b.set(doc(db, "profiles", "p001"), { answers: PROFILE_QUESTIONS.map((_, i) => (i === idx ? answer : A(i))), fixed: { [idx]: true }, updatedAt: serverTimestamp(), n: N }, { merge: true });
+  b.set(doc(db, "clues", `${receiverPid}_${idx}`), { receiverPid, idx, answer, prev: prev ?? A(idx), ver: 0, fixedAt: serverTimestamp(), n: N, ...clue }, { merge: true });
+  if (alert) b.set(doc(db, "clueFixes", receiverPid), { receiverPid, last: last ?? idx, slots: slots ?? { [idx]: true }, at: serverTimestamp() }, { merge: true });
+  return b.commit();
+}
+
+describe("단서 바로잡기: 공개된 단서를 칸마다 한 번, 대상 알림과 함께 (규칙 20261201)", () => {
+  beforeEach(() => seed()); // 1주차, 단서 2개 공개, p001 → p002 단서 A(0)~A(5)
+
+  test("마니또가 공개된 단서를 한 번 바로잡으면, 대상은 새 답·처음 답과 알림을 읽는다", async () => {
+    const db = p("p001");
+    await assertSucceeds(getDoc(doc(db, "clues", "p002_0"))); // 지금 답 확인(화면이 prev로 쓴다)
+    await assertSucceeds(fixClue(db, 0, A(0, 1)));
+    const c = (await assertSucceeds(getDoc(doc(p("p002"), "clues", "p002_0")))).data();
+    if (c.answer !== A(0, 1) || c.prev !== A(0) || !c.fixedAt) throw new Error("바로잡은 단서 모양이 다름");
+    const f = (await assertSucceeds(getDoc(doc(p("p002"), "clueFixes", "p002")))).data();
+    if (f.last !== 0 || f.slots["0"] !== true) throw new Error("알림 모양이 다름");
+    // 같은 칸은 한 번만
+    await assertFails(fixClue(db, 0, A(0, 2), { prev: A(0, 1) }));
+    // 다른 공개된 칸은 따로 한 번
+    await assertSucceeds(fixClue(db, 1, A(1, 1)));
+    const f2 = (await assertSucceeds(getDoc(doc(p("p002"), "clueFixes", "p002")))).data();
+    if (f2.last !== 1 || !f2.slots["0"] || !f2.slots["1"]) throw new Error("두 번째 알림이 다름");
+    // 바로잡은 뒤에도 프로필 저장의 같은 답 다시 쓰기(syncClues)는 된다. 기록(prev·fixedAt)을 지우는 덮어쓰기는 안 된다
+    await assertSucceeds(setDoc(doc(db, "clues", "p002_0"), { receiverPid: "p002", idx: 0, answer: A(0, 1), ver: 0, n: N }, { merge: true }));
+    await assertFails(setDoc(doc(db, "clues", "p002_0"), { receiverPid: "p002", idx: 0, answer: A(0, 1), ver: 0, n: N }));
+    await assertFails(setDoc(doc(db, "clues", "p002_0"), { prev: "아무거나", n: N }, { merge: true }));
+  });
+
+  test("알림 없이 몰래 바꾸기·알림만 띄우기·틀린 처음 답·같은 답·안 공개된 칸은 거부", async () => {
+    const db = p("p001");
+    await assertFails(fixClue(db, 0, A(0, 1), { alert: false })); // 알림 없이
+    await assertFails(fixClue(db, 0, A(0, 1), { last: 1, slots: { 1: true } })); // 알림이 다른 칸을 가리킴
+    await assertFails(fixClue(db, 0, A(0, 1), { prev: A(0, 2) })); // 처음 답을 거짓으로
+    await assertFails(fixClue(db, 0, A(0))); // 같은 답
+    await assertFails(fixClue(db, 2, A(2, 1))); // 아직 안 공개된 칸(그냥 고치면 된다)
+    await assertFails(fixClue(db, 0, "저는 다파트입니다 ㅋㅋ")); // 형식(보기 중 하나)
+    // 알림 문서만 쓰기(대상에게 가짜 팝업)
+    await assertFails(setDoc(doc(db, "clueFixes", "p002"), { receiverPid: "p002", last: 0, slots: { 0: true }, at: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, "clueFixes", "p002"), { receiverPid: "p002", last: 0, slots: { 0: true }, at: serverTimestamp(), extra: 1 }, { merge: true }));
+    // 남의 대상 단서(p003의 대상은 p004)
+    await assertFails(fixClue(p("p003"), 0, A(0, 1), { profile: false }));
+    await assertSucceeds(fixClue(db, 0, A(0, 1))); // 위 거부들 뒤에도 정상 바로잡기는 된다
+  });
+
+  test("단계: 미션 진행·최종 지목(1~2)에만. 마감(3) 뒤에는 안 된다", async () => {
+    await setPhase(0);
+    await assertFails(fixClue(p("p001"), 0, A(0, 1)));
+    await setPhase(2, { cluesReleased: 6, week: 3 });
+    await assertSucceeds(fixClue(p("p001"), 5, "바로잡은 답"));
+    await setPhase(3);
+    await assertFails(fixClue(p("p001"), 4, "바로잡은 답", { profile: false }));
+  });
+
+  test("알림은 대상 본인과 운영자만 읽고, 마니또·남은 못 읽는다", async () => {
+    await assertSucceeds(fixClue(p("p001"), 0, A(0, 1)));
+    await assertSucceeds(getDoc(doc(p("p002"), "clueFixes", "p002")));
+    await assertFails(getDoc(doc(p("p001"), "clueFixes", "p002")));
+    await assertFails(getDoc(doc(p("p003"), "clueFixes", "p002")));
+    await assertFails(getDocs(collection(p("p002"), "clueFixes")));
+    await assertSucceeds(getDocs(collection(admin(), "clueFixes")));
+    await assertSucceeds(getDocs(query(collection(admin(), "clues"), where("fixedAt", ">", new Date(0))))); // 운영 화면 "단서 바로잡기 기록"
+    await assertFails(getDoc(doc(p("p001"), "clues", "p002_6"))); // 마니또도 파트 단서(6번)는 못 읽음
   });
 });

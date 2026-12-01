@@ -50,7 +50,7 @@ service cloud.firestore {
     // 게시된 규칙의 버전 확인용. 운영 화면이 이 경로를 읽어 보고, 거부되면 "콘솔의 규칙이 예전 것"이라고 알려 준다.
     // 화면이 쓰는 경로·값의 모양을 바꿀 때 src/lib/constants.js의 RULES_VERSION과 같이 올린다.
     match /rulesVersion/{v} {
-      allow get: if isAdmin() && v == '20261130';
+      allow get: if isAdmin() && v == '20261201';
     }
 
     // ── 설정 ──────────────────────────────────────────────────────────────
@@ -209,9 +209,11 @@ service cloud.firestore {
     match /profiles/{pid} {
       allow read: if (linked() && myPid() == pid) || isAdmin();
       allow create, update: if linked() && myPid() == pid
-        && request.resource.data.keys().hasOnly(['answers', 'updatedAt', 'n'])
+        && request.resource.data.keys().hasOnly(['answers', 'updatedAt', 'n', 'fixed'])
         && request.resource.data.get('updatedAt', request.time) == request.time
         && answersOk(request.resource.data.answers)
+        // 바로잡은 단서 칸 표시(화면 안내용. 한 번만인지는 clues 규칙이 fixedAt으로 막는다)
+        && request.resource.data.get('fixed', {}) is map && request.resource.data.get('fixed', {}).size() <= 6
         && bumped();
     }
 
@@ -704,18 +706,37 @@ service cloud.firestore {
         && resource.data.get('ver', -1) == assignVer()
         && ((resource.data.idx < 6 && resource.data.idx < cfg().cluesReleased)
             || (resource.data.idx == 6 && phase() >= 2));
+      // 마니또는 자기가 대상 앞으로 쓴 단서(0~5번)를 읽을 수 있다(바로잡기 때 지금 답을 확인. 자기 답이라 새로 알게 되는 것이 없다).
+      allow get: if linked() && resource.data.idx < 6 && resource.data.receiverPid == myReceiver();
       // 비어 있던 칸은 늦게라도 쓸 수 있다(공개된 칸이어도).
-      allow create: if clueWriteOk(id);
+      allow create: if clueWriteOk(id)
+        && !('prev' in request.resource.data) && !('fixedAt' in request.resource.data);
       // 이미 공개된 칸(idx < cluesReleased)은 답을 바꿀 수 없다(대상이 본 단서가 나중에 바뀌지 않게).
       // 단, 같은 답으로 다시 쓰기(프로필 저장 때 6칸을 다시 씀)와
-      // 지난 회차 단서를 지금 회차로 덮어쓰기(다시 배정한 경우)는 된다.
+      // 지난 회차 단서를 지금 회차로 덮어쓰기(다시 배정한 경우)는 된다. 바로잡은 기록(prev·fixedAt)은 그대로 둬야 한다.
       allow update: if clueWriteOk(id)
+        && request.resource.data.get('prev', null) == resource.data.get('prev', null)
+        && request.resource.data.get('fixedAt', null) == resource.data.get('fixedAt', null)
         && (request.resource.data.idx >= cfg().get('cluesReleased', 0)
             || request.resource.data.answer == resource.data.answer
             || resource.data.get('ver', -1) != assignVer());
-      // 중도 이탈 이어 붙이기: 대상이 보는 단서를 이어 받은 마니또의 답으로(공개된 칸 포함), 파트 단서도
+      // 바로잡기(사용자가 정함, 12/1: 사실과 다르게 적은 단서를 지금이라도 솔직하게 고칠 기회 — 규칙 20261201):
+      // 공개된 칸을 미션 진행·최종 지목 단계(1~2)에 칸마다 한 번만 다른 답으로. prev = 처음 공개된 답, fixedAt = 서버 시각.
+      // 대상에게 띄울 알림(clueFixes/{대상}.last = 이 칸, at = 같은 시각)을 같은 묶음에서 써야 한다(알림 없이 몰래 바꾸기 방지).
+      allow update: if clueWriteOk(id) && phase() >= 1
+        && resource.data.get('ver', -1) == assignVer()
+        && request.resource.data.idx == resource.data.idx
+        && resource.data.idx < cfg().get('cluesReleased', 0)
+        && !('fixedAt' in resource.data)
+        && request.resource.data.answer != resource.data.answer
+        && request.resource.data.prev == resource.data.answer
+        && request.resource.data.fixedAt == request.time
+        && getAfter(/databases/$(database)/documents/clueFixes/$(resource.data.receiverPid)).data.at == request.time
+        && getAfter(/databases/$(database)/documents/clueFixes/$(resource.data.receiverPid)).data.last == resource.data.idx;
+      // 중도 이탈 이어 붙이기: 대상이 보는 단서를 이어 받은 마니또의 답으로(공개된 칸 포함), 파트 단서도.
+      // 되돌릴 때는 바꾸기 전 문서(바로잡은 기록 포함)를 그대로 되살린다.
       allow create, update: if handoverBatch()
-        && request.resource.data.keys().hasOnly(['receiverPid', 'idx', 'answer', 'ver', 'n'])
+        && request.resource.data.keys().hasOnly(['receiverPid', 'idx', 'answer', 'ver', 'n', 'prev', 'fixedAt'])
         && id == request.resource.data.receiverPid + '_' + string(request.resource.data.idx);
       allow delete: if handoverBatch();
       allow create, update: if isAdmin() && phase() == 0
@@ -739,7 +760,7 @@ service cloud.firestore {
     // 최종 지목 단계(2)까지만 쓴다: 지목이 마감된 뒤에 프로필을 채워 "단서 6개를 냈다"는 조건(은신 응모권)만 맞추지 못하게.
     function clueWriteOk(id) {
       return linked() && phase() <= 2
-        && request.resource.data.keys().hasOnly(['receiverPid', 'idx', 'answer', 'ver', 'n'])
+        && request.resource.data.keys().hasOnly(['receiverPid', 'idx', 'answer', 'ver', 'n', 'prev', 'fixedAt'])
         && request.resource.data.ver == assignVer()
         && request.resource.data.receiverPid == myReceiver()
         && request.resource.data.idx is int
@@ -747,6 +768,29 @@ service cloud.firestore {
         && clueAnswerOk(request.resource.data.idx, request.resource.data.answer)
         && id == request.resource.data.receiverPid + '_' + string(request.resource.data.idx)
         && bumped();
+    }
+
+    // 단서 바로잡기 알림(규칙 20261201): 마니또가 공개된 단서를 바로잡으면 대상에게 팝업을 띄운다(src/pages/ClueFixPopup.jsx).
+    // { receiverPid, last: 이번에 바로잡은 칸, slots: { "칸": true }, at } — 대상 본인과 운영자만 읽는다. 마니또 정보는 없다.
+    // 바로잡은 단서(clues/{대상}_{last}.fixedAt == 같은 시각)와 한 묶음으로만 쓴다. 한 번에 한 칸씩.
+    function clueFixOk(receiverPid) {
+      let d = request.resource.data;
+      return linked() && phase() >= 1 && phase() <= 2
+        && receiverPid == myReceiver()
+        && d.keys().hasOnly(['receiverPid', 'last', 'slots', 'at'])
+        && d.receiverPid == receiverPid
+        && d.at == request.time
+        && d.last is int && d.last >= 0 && d.last < 6
+        && d.slots is map && d.slots.size() <= 6
+        && d.slots[string(d.last)] == true
+        && getAfter(/databases/$(database)/documents/clues/$(receiverPid + '_' + string(d.last))).data.get('fixedAt', null) == request.time;
+    }
+    match /clueFixes/{receiverPid} {
+      allow get: if linked() && receiverPid == myPid();
+      allow read: if isAdmin();
+      allow create: if clueFixOk(receiverPid) && request.resource.data.slots.keys().hasOnly([string(request.resource.data.last)]);
+      allow update: if clueFixOk(receiverPid)
+        && request.resource.data.slots.diff(resource.data.get('slots', {})).affectedKeys().hasOnly([string(request.resource.data.last)]);
     }
 
     // 운영자의 "대상이 기다리고 있어요" 알림: 그 사람의 마니또만 읽는다(누가 받은 게 없는지 다른 참여자에게 보이지 않게).
