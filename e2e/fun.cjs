@@ -321,16 +321,29 @@ const step = (s) => console.log("▶", s);
     await mp.getByText("1번: 책상에 귤 두 개 두기 — 확인 기다리는 중").waitFor();
     const badge = r.locator("nav.tabs button", { hasText: "추리 보드" }).locator(".tab-badge");
     await badge.waitFor();
-    assert.match(await todoOf(r), /수호천사가 보낸 것 확인하기/);
+    assert.match(await todoOf(r), /수호천사가 보낸 것에 답장하기/);
+    // 2번째 미션도 보낸다(12/4 실제 문의: 대상이 2번에만 답장하고 1번은 그대로 두어 수호천사 화면에 1번이 "확인 기다리는 중"으로 남았다)
+    await mp.getByPlaceholder("예: 책상에 귤 두 개 두기").fill("모니터에 응원 포스트잇 붙이기");
+    await mp.getByRole("button", { name: "수호천사 미션 완료 알리기" }).click();
+    await mp.getByText("2번: 모니터에 응원 포스트잇 붙이기 — 확인 기다리는 중").waitFor();
     await H.tab(r, "추리 보드");
     const ai = H.panel(r, "수호천사가 보낸 것");
     await ai.getByText("책상에 귤 두 개 두기").waitFor();
+    await ai.getByText("모니터에 응원 포스트잇 붙이기").waitFor();
+    await ai.getByText(/여기 있는 것만 수호천사가 보낸 것/).waitFor();
+    await ai.getByText(/아래 칸에 쓴 답장은 수호천사에게 바로 가요/).waitFor();
     assert.equal(await ai.getByText(ANGEL).count(), 0, "받는 사람 화면에 수호천사 이름이 없다");
-    await ai.locator("textarea").fill("귤 덕분에 오후가 상큼했어요. 고마워요!");
-    await ai.getByRole("button", { name: "받았어요" }).click();
-    await ai.getByText("받았어요: 귤 덕분에 오후가 상큼했어요. 고마워요!").waitFor();
-    await mp.getByText(/1번: 책상에 귤 두 개 두기 — 확인됨/).waitFor();
-    console.log(`  ${X}(마니또 ${giverOf[X]}가 아무것도 안 함)에게 ${ANGEL}이(가) 수호천사 미션 → ${X}이(가) '받았어요'(수호천사 이름은 안 보임)`);
+    // 2번에만 답장 → 1번도 그 답장으로 함께 확인(답장 한 번이면 그때까지 받은 것 모두)
+    await ai.getByLabel("수호천사 2번째에 답장").fill("포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!");
+    await ai.getByRole("button", { name: "받았어요 · 수호천사에게 답장 보내기" }).nth(1).click();
+    await ai.getByText("✔ 수호천사에게 보낸 답장: 포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!").waitFor();
+    await ai.getByText("✔ 2번째에 보낸 답장으로 함께 확인됐어요.").waitFor();
+    assert.equal(await ai.locator("textarea").count(), 0, "확인된 미션에는 답장 칸이 더 없다");
+    await mp.getByText("1번: 책상에 귤 두 개 두기 — 확인됨 (2번에 남긴 답장으로 함께 확인)").waitFor();
+    await mp.getByText('2번: 모니터에 응원 포스트잇 붙이기 — 확인됨 · 대상의 답장: "포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!"').waitFor();
+    assert.doesNotMatch(await todoOf(r), /수호천사가 보낸 것에 답장하기/, "답장한 뒤에는 할 일에서 빠진다");
+    await mp.getByText("수호천사 미션 2번을 모두 했어요. 고마워요!").waitFor();
+    console.log(`  ${X}(마니또 ${giverOf[X]}가 아무것도 안 함)에게 ${ANGEL}이(가) 수호천사 미션 2번 → ${X}이(가) 2번에만 답장 → 1번도 함께 확인(수호천사 화면 '2번에 남긴 답장으로 함께 확인', 수호천사 이름은 안 보임)`);
   }
   for (const w of [2, 3]) {
     await H.panel(admin, "주차").getByRole("button", { name: `${w}주차` }).click();
@@ -397,7 +410,7 @@ const step = (s) => console.log("▶", s);
       sawDetective = true;
     }
     if (await pres.getByText("숨은 수호천사").count()) {
-      await pres.locator(".pres-person", { hasText: ANGEL }).getByText(`→ ${X}님에게 미션 1건`).waitFor();
+      await pres.locator(".pres-person", { hasText: ANGEL }).getByText(`→ ${X}님에게 미션 2건`).waitFor();
       sawAngel = true;
     }
   }
@@ -425,7 +438,7 @@ const step = (s) => console.log("▶", s);
     const lineEl = a.locator(".target:visible .small", { hasText: "내 응모권" });
     await lineEl.waitFor();
     const line = (await lineEl.innerText()).replace(/\s+/g, " ");
-    assert.match(line, /\+ 수호천사 1/, line);
+    assert.match(line, /\+ 수호천사 2/, line);
     console.log(`  발표 화면 '숨은 수호천사: ${ANGEL} → ${X}', ${ANGEL}의 응모권: ${line}`);
   }
   console.log(`  발표 화면: ${R}의 짝 장면에 "정답! 1주차부터 알고 있었어요"와 가나의 미션(1주차 [보통] …), 명탐정 "가장 먼저 알아챈 사람: ${R}", 3등 베스트 후기상 = ${rIsBest ? `수상자 없음(공감 1위 ${R}님이 2등 수상자)` : `공감 1위 후기(♥ 2, ${R}님)`}`);

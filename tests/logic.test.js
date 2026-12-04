@@ -1785,6 +1785,33 @@ test("운영 화면 매주 남긴 마니또 추측: 주차마다 남긴 사람·
   assert.deepEqual(midGuessStats({ midGuesses, assignments, roster, week: 1 }).summary.map((x) => x.week), [1], "열린 주차까지만");
 });
 
+// 수호천사 미션 확인(12/4 사용자가 정함: "답장 한 번이면 모두 확인")
+import { angelGiftStatus } from "../src/lib/angels.js";
+test("수호천사: 답장 한 번이면 그때까지 받은 미션은 모두 확인, 답장 뒤에 온 미션은 따로", () => {
+  const ms = (s) => Date.parse(s);
+  // 1번(11/24)은 그냥 넘기고 2번(11/25)에 답장(11/26) → 1번도 2번 답장으로 확인
+  const a = angelGiftStatus([
+    { receiverPid: "r", k: 1, createdAt: "2026-11-24T07:19:28.560Z" },
+    { receiverPid: "r", k: 2, createdAt: "2026-11-25T12:43:26.950Z", confirmed: true, confirmedAt: "2026-11-26T00:31:29.569Z", review: "고마워요 잘 받았어요" },
+  ]);
+  assert.deepEqual(a.map((g) => [g.k, g.counted, g.via]), [[1, true, 2], [2, true, null]]);
+  // 1번에 답장한 뒤에 2번이 왔으면 2번은 아직 확인 전
+  const b = angelGiftStatus([
+    { receiverPid: "r", k: 1, createdAt: { seconds: ms("2026-11-24T00:00:00Z") / 1000 }, confirmed: true, confirmedAt: { toMillis: () => ms("2026-11-24T05:00:00Z") } },
+    { receiverPid: "r", k: 2, createdAt: { toMillis: () => ms("2026-11-25T00:00:00Z") } },
+  ]);
+  assert.deepEqual(b.map((g) => [g.k, g.counted, g.via]), [[1, true, null], [2, false, null]]);
+  // 다른 대상의 답장은 상관없다, 답장이 없으면 확인 전
+  const c = angelGiftStatus([
+    { receiverPid: "r", k: 1, createdAt: 1 },
+    { receiverPid: "s", k: 1, createdAt: 1, confirmed: true, confirmedAt: 5 },
+  ]);
+  assert.deepEqual(c.map((g) => g.counted), [false, true]);
+  // 방금 누른 답장(서버 시각 전, confirmedAt 없음)도 그때까지 받은 것을 확인으로 친다
+  const d = angelGiftStatus([{ receiverPid: "r", k: 1, createdAt: 10 }, { receiverPid: "r", k: 2, createdAt: 20, confirmed: true, confirmedAt: null }]);
+  assert.deepEqual(d.map((g) => g.counted), [true, true]);
+});
+
 // 부서 공지용 결산 숫자(tools/report/compute.js): 사이트와 같은 식, 이름·짝은 결과에 없음
 import { computeReport, maxTicketsIfMissed } from "../tools/report/compute.js";
 test("결산 문구: 놓친 주차가 있어도 모을 수 있는 최대 응모권", () => {
