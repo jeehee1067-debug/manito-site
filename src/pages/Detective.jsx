@@ -4,6 +4,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { fixStamp, fixedSlots } from "../lib/clueFix.js";
+import { angelGiftStatus } from "../lib/angels.js";
 import { forgetFeed } from "../lib/feedCache.js";
 import { useApp } from "../App.jsx";
 import { Avatar, Dialogue, Giver, HowTag, Panel, RoleNote } from "../ui.jsx";
@@ -133,12 +134,15 @@ function Inbox({ myPid, items, onUseCode }) {
 }
 
 // 수호천사가 보낸 것: 마니또가 미션을 안 해서 운영진이 연결한 지원자가 대신 챙겨 준 것. 누구인지는 송년회에서 공개된다.
-// "받았어요"로 확인하면 나는 인증 입력 응모권, 수호천사는 수호천사 응모권을 받는다(한 번만, 미션 진행 단계에만).
+// 답장("받았어요" + 후기)은 그 미션 문서에 남아 수호천사 화면에 바로 보이고, 나는 인증 입력 응모권, 수호천사는 수호천사 응모권을 받는다.
+// 답장 한 번이면 그때까지 받은 수호천사 미션은 모두 확인된 것으로 친다(사용자가 정함, 12/4 — angels.js angelGiftStatus).
+// "마니또에게 한마디"는 내 원래 마니또에게 가므로, 여기서 수호천사에게 가는 답장이라는 것을 분명히 적는다.
 function AngelInbox() {
   const { angelInbox, config } = useApp();
   const [review, setReview] = useState({});
   const [error, setError] = useState("");
   if (!angelInbox.length) return null;
+  const list = angelGiftStatus(angelInbox);
   const running = config.phase === PHASE.RUNNING || config.phase === PHASE.GUESSING; // 확인은 최종 지목 단계가 끝날 때까지
   async function confirm(g) {
     const text = (review[g.id] || "").trim();
@@ -149,20 +153,23 @@ function AngelInbox() {
   }
   return (
     <Panel title="수호천사가 보낸 것">
-      <p className="small">마니또가 바빴는지 아직 미션이 없어서, 운영진이 연결한 수호천사가 몰래 챙겨 줬어요. 누구인지는 송년회에서 공개돼요. 받았다면 "받았어요"를 눌러 주세요(나와 수호천사 모두 응모권을 받아요).</p>
-      {angelInbox.map((g) => (
+      <p className="small">마니또가 바빴는지 아직 미션이 없어서, 운영진이 연결한 <b>수호천사</b>가 몰래 챙겨 줬어요. <b>여기 있는 것만 수호천사가 보낸 것</b>이에요(내 마니또가 보낸 것은 "마니또에게서 온 것"). 누구인지는 송년회에서 공개돼요.</p>
+      <p className="small">아래 칸에 쓴 답장은 <b>수호천사에게 바로 가요</b>("마니또에게 한마디"는 내 마니또에게 가요). 답장을 한 번 보내면 그때까지 받은 수호천사 미션이 모두 확인되고, 나와 수호천사 모두 응모권을 받아요.</p>
+      {list.map((g) => (
         <Dialogue key={g.id} speaker={`수호천사 · ${g.k}번째`} tone="gold">
           <p><b>{g.text}</b></p>
           {g.message && <p>{g.message}</p>}
           {g.confirmed
-            ? <p className="small muted">받았어요: {g.review}</p>
-            : running && (
-              <div className="stack tight">
-                <textarea className="pk-input" rows={2} maxLength={500} value={review[g.id] || ""} onChange={(e) => setReview({ ...review, [g.id]: e.target.value })}
-                  placeholder="무엇을 받았고 어땠는지 (10자 이상)" aria-label={`수호천사 ${g.k}번째 후기`} />
-                <button className="pk-btn sm" onClick={() => confirm(g)}>받았어요</button>
-              </div>
-            )}
+            ? <p className="small muted">✔ 수호천사에게 보낸 답장: {g.review}</p>
+            : g.counted
+              ? <p className="small muted">✔ {g.via}번째에 보낸 답장으로 함께 확인됐어요.</p>
+              : running && (
+                <div className="stack tight">
+                  <textarea className="pk-input" rows={2} maxLength={500} value={review[g.id] || ""} onChange={(e) => setReview({ ...review, [g.id]: e.target.value })}
+                    placeholder="수호천사에게 답장: 무엇을 받았고 어땠는지 (10자 이상)" aria-label={`수호천사 ${g.k}번째에 답장`} />
+                  <button className="pk-btn sm" onClick={() => confirm(g)}>받았어요 · 수호천사에게 답장 보내기</button>
+                </div>
+              )}
         </Dialogue>
       ))}
       {error && <p className="error small" role="alert">{error}</p>}

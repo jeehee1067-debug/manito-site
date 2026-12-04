@@ -12,6 +12,7 @@ import { GOLD_DRAW, TICKET_RULES } from "../config/prizes.js";
 import { cardCost, cardLevel } from "../lib/scoring.js";
 import { bump } from "../lib/writes.js";
 import { progressView } from "../lib/progress.js";
+import { angelGiftStatus } from "../lib/angels.js";
 
 // 대상 이름은 처음에 가려 둔다(사무실에서 화면을 열면 옆 사람이 볼 수 있어서). "이름 보기"를 누르면 이만큼 보인다.
 const SHOW_MS = 60 * 1000;
@@ -132,7 +133,9 @@ export default function MyMission({ active = true }) {
   // 인증 목록이 오기 전에는 "인증 안 한 미션"으로 세지 않는다(잠깐 잘못 보이지 않게)
   const pending = mine ? [...new Set(inboxSlots)].filter((slot) => !mine.some((r) => r.slot === slot)) : [];
   // 인증 입력: 내가 인증한 미션 + 확인한 수호천사 미션(scoring.js와 같은 기준, 최대 3)
-  const myEntries = Math.min(TICKET_RULES.maxReceiverEntries, (mine || []).filter((r) => !r.voided).length + angelInbox.filter((g) => g.confirmed).length);
+  // 수호천사 미션은 답장 한 번이면 그때까지 받은 것이 모두 확인(angels.js angelGiftStatus, 12/4)
+  const angelCounted = angelGiftStatus(angelInbox);
+  const myEntries = Math.min(TICKET_RULES.maxReceiverEntries, (mine || []).filter((r) => !r.voided).length + angelCounted.filter((g) => g.counted).length);
 
   // 가려 둔 동안에는 화면 어디에도 대상 이름을 쓰지 않는다
   // 존칭까지 붙인 이름("홍길동님"). 가려 둔 동안에는 "내 대상".
@@ -156,7 +159,7 @@ export default function MyMission({ active = true }) {
   const cardChecks = (mine || []).filter((r) => r.cardMatch === undefined && !r.voided
     && inbox.some((d) => d.kind === "mission" && d.slot === r.slot && d.card && TICKET_RULES.cardBonus[d.card.level] > 0)).length;
   if ((running || config.phase === PHASE.GUESSING) && cardChecks > 0) todo.push({ text: `인증한 미션 ${cardChecks}건의 카드 확인하기 (추리 보드 '내가 인증한 것')`, href: "#detective" });
-  if (running && angelInbox.some((g) => !g.confirmed)) todo.push({ text: "수호천사가 보낸 것 확인하기", href: "#detective" });
+  if (running && angelCounted.some((g) => !g.counted)) todo.push({ text: "수호천사가 보낸 것에 답장하기", href: "#detective" });
   if (running && angelTodo > 0) todo.push({ text: "수호천사 미션 하기 (이 화면 아래 '수호천사 미션')", href: null });
 
   return (
@@ -779,6 +782,8 @@ function AngelMission({ receiverPid, active = true }) {
   }, [receiverPid]);
   const name = shown ? `${nameOf(receiverPid)}님` : "도와줄 사람";
   const next = [1, 2].find((k) => gifts[k] === null);
+  // 대상이 한 번 답장하면 그때까지 보낸 미션은 모두 확인(angels.js angelGiftStatus, 12/4)
+  const status = Object.fromEntries(angelGiftStatus([gifts[1], gifts[2]].filter(Boolean)).map((g) => [g.k, g]));
   const running = config.phase === PHASE.RUNNING;
   async function send(e) {
     e.preventDefault();
@@ -799,14 +804,16 @@ function AngelMission({ receiverPid, active = true }) {
       <Panel title="수호천사 미션" id="angel-mission">
         <p className="small">
           마니또에게 아무것도 받지 못한 사람이에요. 몰래 챙겨 주고 아래에 "완료 알리기"를 눌러 주세요. 그 사람에게는 "수호천사가 보낸 것"으로 가고(누구인지는 몰라요),
-          확인되면 응모권 +{TICKET_RULES.angelPerMission}장이에요. 송년회에서 수호천사로 소개돼요.
+          그 사람이 답장하면 그때까지 한 미션이 모두 확인돼 미션마다 응모권 +{TICKET_RULES.angelPerMission}장이에요. 송년회에서 수호천사로 소개돼요.
         </p>
         <p>
           <span className={shown ? "target-name sm" : "target-name sm masked"}>{shown ? nameOf(receiverPid) : "● ● ●"}</span>{" "}
           <button type="button" className="pk-btn sm" aria-pressed={shown} onClick={() => setShown(!shown)}>{shown ? "가리기" : "이름 보기"}</button>
         </p>
         {[1, 2].map((k) => gifts[k] && (
-          <p key={k} className="small">{k}번: {gifts[k].text} — {gifts[k].confirmed ? `확인됨 ("${gifts[k].review}")` : "확인 기다리는 중"}</p>
+          <p key={k} className="small">{k}번: {gifts[k].text} — {gifts[k].confirmed
+            ? `확인됨 · 대상의 답장: "${gifts[k].review}"`
+            : status[k]?.counted ? `확인됨 (${status[k].via}번에 남긴 답장으로 함께 확인)` : "확인 기다리는 중"}</p>
         ))}
         {running && next && (
           <form className="stack" onSubmit={send}>
