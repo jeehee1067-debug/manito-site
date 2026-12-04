@@ -321,29 +321,43 @@ const step = (s) => console.log("▶", s);
     await mp.getByText("1번: 책상에 귤 두 개 두기 — 확인 기다리는 중").waitFor();
     const badge = r.locator("nav.tabs button", { hasText: "추리 보드" }).locator(".tab-badge");
     await badge.waitFor();
-    assert.match(await todoOf(r), /수호천사가 보낸 것에 답장하기/);
-    // 2번째 미션도 보낸다(12/4 실제 문의: 대상이 2번에만 답장하고 1번은 그대로 두어 수호천사 화면에 1번이 "확인 기다리는 중"으로 남았다)
+    assert.match(await todoOf(r), /수호천사가 보낸 것 받았는지 표시하기/);
+    // 2번째 미션도 보낸다
     await mp.getByPlaceholder("예: 책상에 귤 두 개 두기").fill("모니터에 응원 포스트잇 붙이기");
     await mp.getByRole("button", { name: "수호천사 미션 완료 알리기" }).click();
     await mp.getByText("2번: 모니터에 응원 포스트잇 붙이기 — 확인 기다리는 중").waitFor();
     await H.tab(r, "추리 보드");
     const ai = H.panel(r, "수호천사가 보낸 것");
-    await ai.getByText("책상에 귤 두 개 두기").waitFor();
-    await ai.getByText("모니터에 응원 포스트잇 붙이기").waitFor();
+    await ai.getByText("책상에 귤 두 개 두기").first().waitFor();
+    await ai.getByText("모니터에 응원 포스트잇 붙이기").first().waitFor();
     await ai.getByText(/여기 있는 것만 수호천사가 보낸 것/).waitFor();
-    await ai.getByText(/아래 칸에 쓴 답장은 수호천사에게 바로 가요/).waitFor();
+    await ai.getByText(/이 답장은 수호천사에게 바로 가요/).waitFor();
     assert.equal(await ai.getByText(ANGEL).count(), 0, "받는 사람 화면에 수호천사 이름이 없다");
-    // 2번에만 답장 → 1번도 그 답장으로 함께 확인(답장 한 번이면 그때까지 받은 것 모두)
-    await ai.getByLabel("수호천사 2번째에 답장").fill("포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!");
-    await ai.getByRole("button", { name: "받았어요 · 수호천사에게 답장 보내기" }).nth(1).click();
-    await ai.getByText("✔ 수호천사에게 보낸 답장: 포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!").waitFor();
-    await ai.getByText("✔ 2번째에 보낸 답장으로 함께 확인됐어요.").waitFor();
-    assert.equal(await ai.locator("textarea").count(), 0, "확인된 미션에는 답장 칸이 더 없다");
-    await mp.getByText("1번: 책상에 귤 두 개 두기 — 확인됨 (2번에 남긴 답장으로 함께 확인)").waitFor();
+    // 미션마다 "수호천사에게 받은 게 맞아요"를 직접 체크해야 확인된다(12/4: 수호천사가 알리기만 하고 안 한 미션이 딸려 확인되지 않게)
+    const send = ai.getByRole("button", { name: "체크한 것 받았어요 · 수호천사에게 답장 보내기" });
+    await ai.getByLabel("수호천사에게 답장").fill("포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!");
+    await send.click();
+    await ai.getByText("수호천사에게 실제로 받은 것에 체크해 주세요.").waitFor(); // 체크 없이는 안 됨
+    await ai.getByLabel('2번째 "모니터에 응원 포스트잇 붙이기" — 수호천사에게 받은 게 맞아요').check();
+    await send.click();
+    await ai.getByText("✔ 수호천사에게 받은 게 맞다고 표시했어요 · 보낸 답장: 포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!").waitFor();
+    // 2번에만 표시 → 1번은 그대로 확인 전(수호천사 화면도)
+    await ai.getByText("아직 표시 전이에요.").waitFor();
+    await ai.screenshot({ path: path.join(__dirname, "shots", "fun", "angel-confirm.png") });
     await mp.getByText('2번: 모니터에 응원 포스트잇 붙이기 — 확인됨 · 대상의 답장: "포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!"').waitFor();
-    assert.doesNotMatch(await todoOf(r), /수호천사가 보낸 것에 답장하기/, "답장한 뒤에는 할 일에서 빠진다");
+    await mp.getByText("1번: 책상에 귤 두 개 두기 — 확인 기다리는 중 (대상이 이 미션을 받았다고 표시하면 확인돼요)").waitFor();
+    assert.match(await todoOf(r), /수호천사가 보낸 것 받았는지 표시하기/, "표시 안 한 미션이 남아 있으면 할 일에 남는다");
+    await H.tab(r, "추리 보드"); // 할 일은 내 미션 탭에서 읽으므로 다시 돌아온다
+    const pidOfX = Object.entries((await H.readDoc("public/roster")).people).find(([, v]) => v.name === X)[0];
+    assert.equal((await H.readDoc(`angelGifts/${pidOfX}_1`)).confirmed, undefined, "1번 문서는 그대로");
+    // 1번도 받았으면 체크만 하면 된다(답장 칸을 비우면 앞에서 보낸 답장을 그대로 쓴다)
+    await ai.getByLabel('1번째 "책상에 귤 두 개 두기" — 수호천사에게 받은 게 맞아요').check();
+    await send.click();
+    await mp.getByText('1번: 책상에 귤 두 개 두기 — 확인됨 · 대상의 답장: "포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!"').waitFor();
+    assert.equal(await ai.locator("textarea").count(), 0, "모두 표시하면 답장 칸이 없다");
+    assert.doesNotMatch(await todoOf(r), /수호천사가 보낸 것 받았는지 표시하기/, "모두 표시한 뒤에는 할 일에서 빠진다");
     await mp.getByText("수호천사 미션 2번을 모두 했어요. 고마워요!").waitFor();
-    console.log(`  ${X}(마니또 ${giverOf[X]}가 아무것도 안 함)에게 ${ANGEL}이(가) 수호천사 미션 2번 → ${X}이(가) 2번에만 답장 → 1번도 함께 확인(수호천사 화면 '2번에 남긴 답장으로 함께 확인', 수호천사 이름은 안 보임)`);
+    console.log(`  ${X}(마니또 ${giverOf[X]}가 아무것도 안 함)에게 ${ANGEL}이(가) 수호천사 미션 2번 → ${X}이(가) 2번만 '받은 게 맞아요' 체크 + 답장 → 1번은 확인 전 그대로 → 1번도 체크하자 확인(수호천사 이름은 안 보임)`);
   }
   for (const w of [2, 3]) {
     await H.panel(admin, "주차").getByRole("button", { name: `${w}주차` }).click();

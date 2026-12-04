@@ -133,7 +133,7 @@ export default function MyMission({ active = true }) {
   // 인증 목록이 오기 전에는 "인증 안 한 미션"으로 세지 않는다(잠깐 잘못 보이지 않게)
   const pending = mine ? [...new Set(inboxSlots)].filter((slot) => !mine.some((r) => r.slot === slot)) : [];
   // 인증 입력: 내가 인증한 미션 + 확인한 수호천사 미션(scoring.js와 같은 기준, 최대 3)
-  // 수호천사 미션은 답장 한 번이면 그때까지 받은 것이 모두 확인(angels.js angelGiftStatus, 12/4)
+  // 수호천사 미션은 내가 받았다고 직접 표시한 것만 확인(angels.js angelGiftStatus)
   const angelCounted = angelGiftStatus(angelInbox);
   const myEntries = Math.min(TICKET_RULES.maxReceiverEntries, (mine || []).filter((r) => !r.voided).length + angelCounted.filter((g) => g.counted).length);
 
@@ -159,7 +159,7 @@ export default function MyMission({ active = true }) {
   const cardChecks = (mine || []).filter((r) => r.cardMatch === undefined && !r.voided
     && inbox.some((d) => d.kind === "mission" && d.slot === r.slot && d.card && TICKET_RULES.cardBonus[d.card.level] > 0)).length;
   if ((running || config.phase === PHASE.GUESSING) && cardChecks > 0) todo.push({ text: `인증한 미션 ${cardChecks}건의 카드 확인하기 (추리 보드 '내가 인증한 것')`, href: "#detective" });
-  if (running && angelCounted.some((g) => !g.counted)) todo.push({ text: "수호천사가 보낸 것에 답장하기", href: "#detective" });
+  if (running && angelCounted.some((g) => !g.counted)) todo.push({ text: "수호천사가 보낸 것 받았는지 표시하기", href: "#detective" });
   if (running && angelTodo > 0) todo.push({ text: "수호천사 미션 하기 (이 화면 아래 '수호천사 미션')", href: null });
 
   return (
@@ -782,7 +782,7 @@ function AngelMission({ receiverPid, active = true }) {
   }, [receiverPid]);
   const name = shown ? `${nameOf(receiverPid)}님` : "도와줄 사람";
   const next = [1, 2].find((k) => gifts[k] === null);
-  // 대상이 한 번 답장하면 그때까지 보낸 미션은 모두 확인(angels.js angelGiftStatus, 12/4)
+  // 확인은 대상이 미션마다 "받은 게 맞아요"라고 직접 표시한 것만(angels.js angelGiftStatus)
   const status = Object.fromEntries(angelGiftStatus([gifts[1], gifts[2]].filter(Boolean)).map((g) => [g.k, g]));
   const running = config.phase === PHASE.RUNNING;
   async function send(e) {
@@ -804,16 +804,16 @@ function AngelMission({ receiverPid, active = true }) {
       <Panel title="수호천사 미션" id="angel-mission">
         <p className="small">
           마니또에게 아무것도 받지 못한 사람이에요. 몰래 챙겨 주고 아래에 "완료 알리기"를 눌러 주세요. 그 사람에게는 "수호천사가 보낸 것"으로 가고(누구인지는 몰라요),
-          그 사람이 답장하면 그때까지 한 미션이 모두 확인돼 미션마다 응모권 +{TICKET_RULES.angelPerMission}장이에요. 송년회에서 수호천사로 소개돼요.
+          그 사람이 미션마다 "수호천사에게 받은 게 맞아요"라고 표시하면 확인돼 응모권 +{TICKET_RULES.angelPerMission}장씩이에요. 송년회에서 수호천사로 소개돼요.
         </p>
         <p>
           <span className={shown ? "target-name sm" : "target-name sm masked"}>{shown ? nameOf(receiverPid) : "● ● ●"}</span>{" "}
           <button type="button" className="pk-btn sm" aria-pressed={shown} onClick={() => setShown(!shown)}>{shown ? "가리기" : "이름 보기"}</button>
         </p>
         {[1, 2].map((k) => gifts[k] && (
-          <p key={k} className="small">{k}번: {gifts[k].text} — {gifts[k].confirmed
+          <p key={k} className="small">{k}번: {gifts[k].text} — {status[k]?.counted
             ? `확인됨 · 대상의 답장: "${gifts[k].review}"`
-            : status[k]?.counted ? `확인됨 (${status[k].via}번에 남긴 답장으로 함께 확인)` : "확인 기다리는 중"}</p>
+            : "확인 기다리는 중 (대상이 이 미션을 받았다고 표시하면 확인돼요)"}</p>
         ))}
         {running && next && (
           <form className="stack" onSubmit={send}>

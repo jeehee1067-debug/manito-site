@@ -130,28 +130,12 @@ export function angelQueueStatus({ rows = [], volunteers = {}, angels = {}, week
     : { ...v, state: ownMissionsDone(rows, v.pid, week) ? "waiting" : "own" }));
 }
 
-// 수호천사 미션 확인(사용자가 정함, 12/4: "알아서 수호천사에게 가도록 연결해줘야지" → "답장 한 번이면 모두 확인").
-// 대상이 수호천사 미션 하나에 답장("받았어요" + 후기)하면, 그 답장을 남긴 때까지 받은 수호천사 미션은 모두 확인된 것으로 친다.
-// (예: 2번에만 답장하고 1번은 그냥 넘긴 경우 1번도 확인. 답장 뒤에 새로 온 미션은 다시 답장해야 확인된다)
-// 한 대상의 수호천사 미션은 모두 같은 수호천사가 보낸 것이다(angels 문서는 미션이 생기면 바꿀 수 없다 — 보안 규칙).
-// 문서의 confirmed는 대상이 직접 누른 것만 그대로 두고(보안 규칙 변경 없음), 응모권·화면이 이 계산을 쓴다.
-// gifts: angelGifts 문서들 [{ receiverPid, k, createdAt, confirmed, confirmedAt, review }] (Firestore 시각·ISO 글자·밀리초 모두 됨)
-// 반환: 같은 순서로 { ...g, counted(확인으로 침), via(다른 미션의 답장으로 확인됐으면 그 미션 번호, 아니면 null) }
-export const stampMs = (t) => {
-  if (t == null) return null;
-  if (typeof t.toMillis === "function") return t.toMillis();
-  if (typeof t.seconds === "number") return t.seconds * 1000 + Math.floor((t.nanoseconds || 0) / 1e6);
-  const n = typeof t === "number" ? t : Date.parse(t);
-  return Number.isFinite(n) ? n : null;
-};
+// 수호천사 미션 확인: **대상이 미션마다 "수호천사에게 받은 게 맞아요"라고 직접 표시한 것만** 확인으로 친다.
+// (사용자가 정함, 12/4. 같은 날 "답장 한 번이면 그때까지 받은 것 모두 확인"으로 바꿨다가 — "근데 수호천사가 1번을 안 했을 수도 있잖아?
+//  수호천사가 보낸 게 맞다고 확실히 표시하게 해야겠는걸" — 되돌렸다. 수호천사가 알리기만 하고 실제로는 안 한 미션이 딸려 확인되지 않게)
+// 대신 대상 화면(Detective.jsx AngelInbox)에서 답장은 한 번만 쓰고, 받은 미션을 체크해 한꺼번에 표시할 수 있다.
+// 응모권·화면이 확인 여부를 셀 때는 이 함수의 counted를 쓴다(세는 기준을 한 곳에 두려고).
+// gifts: angelGifts 문서들 [{ receiverPid, k, confirmed, review }]  반환: 같은 순서로 { ...g, counted }
 export function angelGiftStatus(gifts = []) {
-  const list = gifts.filter(Boolean);
-  return list.map((g) => {
-    if (g.confirmed) return { ...g, counted: true, via: null };
-    const sent = stampMs(g.createdAt) ?? Infinity; // 아직 서버에 안 간 미션은 그 뒤에 온 것으로
-    const by = list
-      .filter((x) => x !== g && x.receiverPid === g.receiverPid && x.confirmed && (stampMs(x.confirmedAt) ?? Infinity) >= sent)
-      .sort((a, b) => a.k - b.k)[0];
-    return { ...g, counted: Boolean(by), via: by ? by.k : null };
-  });
+  return gifts.filter(Boolean).map((g) => ({ ...g, counted: g.confirmed === true }));
 }
