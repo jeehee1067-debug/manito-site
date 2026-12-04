@@ -1400,7 +1400,7 @@ function Angels() {
   const orderOf = Object.fromEntries(queue.map((v) => [v.pid, v.order]));
   const needy = needyReceivers({ rows, angels, week, people });
   const pending = matchAngels({ rows, volunteers, angels, week, people, skips }); // 지금 누르면 연결될 짝
-  // 답장 한 번이면 그때까지 받은 미션은 모두 확인(angels.js angelGiftStatus, 12/4)
+  // 확인은 대상이 미션마다 직접 표시한 것만(angels.js angelGiftStatus)
   const giftsOf = (r) => angelGiftStatus([1, 2].map((k) => gifts[`${r}_${k}`]).filter(Boolean));
   const samePart = samePartOf(roster);
   const STATE = { linked: (v) => `연결됨 → ${nameOf(v.receiverPid)}`, waiting: () => "대기", own: () => `${week - 1}주차까지 자기 미션을 다 하지 않아 건너뜀(하면 연결될 수 있어요)` };
@@ -1469,7 +1469,7 @@ function Angels() {
             return (
               <li key={r} className="row-item">
                 <span>{nameOf(r)} ← 수호천사 {nameOf(a.angelPid)} <span className="small muted">({orderOf[a.angelPid] ? `지원 ${orderOf[a.angelPid]}번째` : "지금은 지원 취소·제외 상태"}{samePart(r, a.angelPid) ? ", 같은 파트" : ""}, {stampText(a.at)} 연결)</span> · 미션 {g.length}건, 확인 {g.filter((x) => x.counted).length}건</span>
-                {g.map((x) => <p key={x.k} className="small">{x.k}번: {x.text}{x.message ? ` — "${x.message}"` : ""}{x.confirmed ? ` (확인·답장: ${x.review})` : x.counted ? ` (확인: ${x.via}번에 남긴 답장으로 함께)` : " (확인 대기)"}</p>)}
+                {g.map((x) => <p key={x.k} className="small">{x.k}번: {x.text}{x.message ? ` — "${x.message}"` : ""}{x.counted ? ` (대상이 받았다고 표시 · 답장: ${x.review})` : " (대상이 아직 표시 안 함)"}</p>)}
                 {running && g.length === 0 && <button className="text-btn" disabled={busy} onClick={() => passOn(r, a.angelPid)}>연결 풀고 다음 순번으로</button>}
               </li>
             );
@@ -2636,7 +2636,7 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     cluesDone: cluesDoneSet(assignments, clues, assignVer ?? 0),
     // 수호천사: 연결(받는 사람 → 수호천사)과 수호천사 미션(받는 사람이 확인한 것만 센다)
     angels: Object.fromEntries(Object.entries(angels).map(([r, a]) => [r, a.angelPid])),
-    // 답장 한 번이면 그때까지 받은 미션은 모두 확인(angels.js angelGiftStatus, 12/4)
+    // 확인은 대상이 미션마다 직접 표시한 것만(angels.js angelGiftStatus)
     angelGifts: angelGiftStatus(Object.values(angelGifts)).map((g) => ({ receiverPid: g.receiverPid, k: g.k, confirmed: g.counted })),
   });
   // 송년회 발표용 자료(응모권과 무관)

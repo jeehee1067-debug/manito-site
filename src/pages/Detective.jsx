@@ -134,44 +134,67 @@ function Inbox({ myPid, items, onUseCode }) {
 }
 
 // 수호천사가 보낸 것: 마니또가 미션을 안 해서 운영진이 연결한 지원자가 대신 챙겨 준 것. 누구인지는 송년회에서 공개된다.
-// 답장("받았어요" + 후기)은 그 미션 문서에 남아 수호천사 화면에 바로 보이고, 나는 인증 입력 응모권, 수호천사는 수호천사 응모권을 받는다.
-// 답장 한 번이면 그때까지 받은 수호천사 미션은 모두 확인된 것으로 친다(사용자가 정함, 12/4 — angels.js angelGiftStatus).
+// 확인은 **미션마다 대상이 "수호천사에게 받은 게 맞아요"라고 직접 체크한 것만**(사용자가 정함, 12/4: "수호천사가 1번을 안 했을 수도 있잖아?
+// 수호천사가 보낸 게 맞다고 확실히 표시하게" — 수호천사가 알리기만 하고 안 한 미션이 딸려 확인되지 않게). 답장은 한 번만 쓰면 체크한 미션 모두에 남는다.
+// 이미 답장을 보낸 적이 있으면 답장 칸을 비워 둬도 된다(앞에서 보낸 답장을 그대로 쓴다 — 보안 규칙은 미션마다 후기 10자 이상).
+// 답장은 그 미션 문서에 남아 수호천사 화면에 바로 보이고, 나는 인증 입력 응모권, 수호천사는 수호천사 응모권을 받는다.
 // "마니또에게 한마디"는 내 원래 마니또에게 가므로, 여기서 수호천사에게 가는 답장이라는 것을 분명히 적는다.
 function AngelInbox() {
   const { angelInbox, config } = useApp();
-  const [review, setReview] = useState({});
+  const [picked, setPicked] = useState({});
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if (!angelInbox.length) return null;
   const list = angelGiftStatus(angelInbox);
   const running = config.phase === PHASE.RUNNING || config.phase === PHASE.GUESSING; // 확인은 최종 지목 단계가 끝날 때까지
-  async function confirm(g) {
-    const text = (review[g.id] || "").trim();
-    if (text.length < 10) return setError("후기를 10자 이상 써 주세요.");
+  const pending = list.filter((g) => !g.counted);
+  const lastReply = [...list].reverse().find((g) => g.counted && g.review)?.review || "";
+  const chosen = pending.filter((g) => picked[g.id]);
+  async function confirm() {
+    if (chosen.length === 0) return setError("수호천사에게 실제로 받은 것에 체크해 주세요.");
+    const reply = text.trim() || lastReply;
+    if (reply.trim().length < 10) return setError("수호천사에게 보낼 답장을 10자 이상 써 주세요.");
+    setBusy(true);
     setError("");
-    await updateDoc(doc(db, "angelGifts", g.id), { confirmed: true, review: text, confirmedAt: serverTimestamp() })
-      .catch(() => setError("확인하지 못했어요. 확인은 최종 지목이 마감되기 전까지 할 수 있어요."));
+    try {
+      const batch = writeBatch(db);
+      for (const g of chosen) batch.update(doc(db, "angelGifts", g.id), { confirmed: true, review: reply, confirmedAt: serverTimestamp() });
+      await batch.commit();
+      setText(""); setPicked({});
+    } catch {
+      setError("표시하지 못했어요. 최종 지목이 마감되기 전까지 할 수 있어요.");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <Panel title="수호천사가 보낸 것">
       <p className="small">마니또가 바빴는지 아직 미션이 없어서, 운영진이 연결한 <b>수호천사</b>가 몰래 챙겨 줬어요. <b>여기 있는 것만 수호천사가 보낸 것</b>이에요(내 마니또가 보낸 것은 "마니또에게서 온 것"). 누구인지는 송년회에서 공개돼요.</p>
-      <p className="small">아래 칸에 쓴 답장은 <b>수호천사에게 바로 가요</b>("마니또에게 한마디"는 내 마니또에게 가요). 답장을 한 번 보내면 그때까지 받은 수호천사 미션이 모두 확인되고, 나와 수호천사 모두 응모권을 받아요.</p>
       {list.map((g) => (
         <Dialogue key={g.id} speaker={`수호천사 · ${g.k}번째`} tone="gold">
           <p><b>{g.text}</b></p>
           {g.message && <p>{g.message}</p>}
-          {g.confirmed
-            ? <p className="small muted">✔ 수호천사에게 보낸 답장: {g.review}</p>
-            : g.counted
-              ? <p className="small muted">✔ {g.via}번째에 보낸 답장으로 함께 확인됐어요.</p>
-              : running && (
-                <div className="stack tight">
-                  <textarea className="pk-input" rows={2} maxLength={500} value={review[g.id] || ""} onChange={(e) => setReview({ ...review, [g.id]: e.target.value })}
-                    placeholder="수호천사에게 답장: 무엇을 받았고 어땠는지 (10자 이상)" aria-label={`수호천사 ${g.k}번째에 답장`} />
-                  <button className="pk-btn sm" onClick={() => confirm(g)}>받았어요 · 수호천사에게 답장 보내기</button>
-                </div>
-              )}
+          {g.counted
+            ? <p className="small muted">✔ 수호천사에게 받은 게 맞다고 표시했어요 · 보낸 답장: {g.review}</p>
+            : <p className="small"><b>아직 표시 전이에요.</b> {running ? "실제로 받았다면 아래에서 체크해 주세요." : ""}</p>}
         </Dialogue>
       ))}
+      {running && pending.length > 0 && (
+        <div className="stack tight angel-confirm">
+          <p className="small"><b>수호천사에게 실제로 받은 것만 체크해 주세요.</b> 받지 못한 것은 체크하지 마세요. 체크한 미션마다 나와 수호천사 모두 응모권을 받아요.</p>
+          {pending.map((g) => (
+            <label key={g.id} className="check">
+              <input type="checkbox" checked={Boolean(picked[g.id])} onChange={(e) => setPicked({ ...picked, [g.id]: e.target.checked })} />
+              <span>{g.k}번째 "{g.text}" — 수호천사에게 받은 게 맞아요</span>
+            </label>
+          ))}
+          <textarea className="pk-input" rows={2} maxLength={500} value={text} onChange={(e) => setText(e.target.value)}
+            placeholder={lastReply ? "수호천사에게 답장 (비워 두면 앞에서 보낸 답장을 그대로 써요)" : "수호천사에게 답장: 무엇을 받았고 어땠는지 (10자 이상)"} aria-label="수호천사에게 답장" />
+          <p className="small muted">이 답장은 <b>수호천사에게 바로 가요</b>("마니또에게 한마디"는 내 마니또에게 가요).</p>
+          <button className="pk-btn sm" disabled={busy} onClick={confirm}>체크한 것 받았어요 · 수호천사에게 답장 보내기</button>
+        </div>
+      )}
       {error && <p className="error small" role="alert">{error}</p>}
     </Panel>
   );
