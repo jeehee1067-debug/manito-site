@@ -123,19 +123,19 @@ export function sceneSvg({ wU, hU, seed = 7, lightsH = 7, ground = 13, swag = 34
     const r = 1.6 + rnd() * 4.2;
     out.push(`<circle cx="${r1(rnd() * wU)}" cy="${r1(rnd() * (hU - ground))}" r="${r1(r)}" fill="url(#${id}${rnd() < 0.7 ? "bk" : "bk2"})" opacity="${r1(0.35 + rnd() * 0.5)}"/>`);
   }
-  // 눈: 작은 점 + 사이트 배경과 같은 십자 반짝임
+  // 눈: 작은 점 + 사이트 배경과 같은 십자 반짝임. 또렷한 것(점·십자·금빛 별)은 class="tw" — 글자에 겹치면 main이 지운다(clearStars)
   for (let i = 0; i < Math.round(area * 70); i++) {
     const r = 0.14 + rnd() * 0.34;
-    out.push(`<circle cx="${r1(rnd() * wU)}" cy="${r1(rnd() * (hU - ground * 0.6))}" r="${r1(r)}" fill="#fff" opacity="${r1(0.35 + rnd() * 0.6)}"/>`);
+    out.push(`<circle class="tw" cx="${r1(rnd() * wU)}" cy="${r1(rnd() * (hU - ground * 0.6))}" r="${r1(r)}" fill="#fff" opacity="${r1(0.35 + rnd() * 0.6)}"/>`);
   }
   for (let i = 0; i < Math.round(area * 14); i++) {
     const x = r1(rnd() * wU), y = r1(rnd() * (hU - ground)), s = r1(0.5 + rnd() * 0.7), t = r1(s * 0.32);
-    out.push(`<path d="M${x - s},${y - t / 2}h${2 * s}v${t}h${-2 * s}z M${x - t / 2},${y - s}h${t}v${2 * s}h${-t}z" fill="#fff" opacity="${r1(0.3 + rnd() * 0.45)}"/>`);
+    out.push(`<path class="tw" d="M${x - s},${y - t / 2}h${2 * s}v${t}h${-2 * s}z M${x - t / 2},${y - s}h${t}v${2 * s}h${-t}z" fill="#fff" opacity="${r1(0.3 + rnd() * 0.45)}"/>`);
   }
   // 금빛 네 갈래 별
   for (let i = 0; i < Math.round(area * 5); i++) {
     const x = r1(rnd() * wU), y = r1(lightsH + rnd() * (hU - ground - lightsH - 6)), s = r1(0.9 + rnd() * 1.4);
-    out.push(`<path d="M${x},${y - s}Q${x},${y} ${x + s},${y}Q${x},${y} ${x},${y + s}Q${x},${y} ${x - s},${y}Q${x},${y} ${x},${y - s}z" fill="#ffe6a3" opacity="${r1(0.45 + rnd() * 0.45)}"/>`);
+    out.push(`<path class="tw" d="M${x},${y - s}Q${x},${y} ${x + s},${y}Q${x},${y} ${x},${y + s}Q${x},${y} ${x - s},${y}Q${x},${y} ${x},${y - s}z" fill="#ffe6a3" opacity="${r1(0.45 + rnd() * 0.45)}"/>`);
   }
   out.push(`<rect width="${wU}" height="${hU}" fill="url(#${id}vig)"/>`);
   // 눈 언덕(뒤·앞 두 겹)
@@ -432,6 +432,32 @@ async function qrFor(url) {
   }
 }
 
+// 배경의 또렷한 별(점·십자·금빛 별, sceneSvg의 class="tw")이 글자에 겹치면 글자가 지저분해 보인다
+// (12/6: 제목을 두 줄로 바꾼 뒤 엽서의 "2026."이 "2026:"처럼 보였다). 글자 줄마다의 상자를 글자 크기의 30%
+// (큰 제목은 4%)만큼 넓혀 거기 걸리는 별을 지운다. 띠·리본은 바탕이 불투명해서 뺀다. 페이지 안에서 돌린다(지운 개수를 돌려줌)
+function clearStars() {
+  const boxes = [];
+  for (const el of document.querySelectorAll(".kicker, .title .l1, .title em, .when")) {
+    const m = parseFloat(getComputedStyle(el).fontSize) * (el.matches(".title em") ? 0.04 : 0.3);
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    for (const r of range.getClientRects()) if (r.width && r.height) boxes.push([r.left - m, r.top - m, r.right + m, r.bottom + m]);
+  }
+  let n = 0;
+  for (const s of [...document.querySelectorAll(".scene .tw")]) {
+    const r = s.getBoundingClientRect();
+    if (boxes.some(([l, t, rr, b]) => r.right > l && r.left < rr && r.bottom > t && r.top < b)) { s.remove(); n++; }
+  }
+  return n;
+}
+
+// 페이지를 열고 글꼴을 기다린 뒤 글자에 겹친 별을 지운다(PDF·그림 파일은 이 뒤에 찍는다. 결과 폴더의 .html은 중간 파일이라 별이 남아 있다)
+async function openPage(page, file) {
+  await page.goto(pathToFileURL(file).href);
+  await page.evaluate(() => document.fonts.ready);
+  return page.evaluate(clearStars);
+}
+
 async function main() {
   const o = args(process.argv.slice(2));
   if (!o.out) {
@@ -449,8 +475,7 @@ async function main() {
     // 현수막: 실제 크기 PDF + 그림 파일(실제 크기 약 96dpi, 가로 12000px까지) + 줄인 미리 보기
     const bHtml = path.join(o.out, "banner.html");
     fs.writeFileSync(bHtml, bannerHtml({ w, h, art, fontDir: o.fontDir }));
-    await page.goto(pathToFileURL(bHtml).href);
-    await page.evaluate(() => document.fonts.ready);
+    const cleared = { banner: await openPage(page, bHtml) };
     // 제목이 가운데 자리를 넘치면 알려 준다(글자 폭은 어림으로 정해서)
     const bOver = await page.evaluate(() => {
       const c = document.querySelector(".center"), r = c.getBoundingClientRect(), cs = getComputedStyle(c);
@@ -476,14 +501,12 @@ async function main() {
       if (layout === "bleed" && !(o.bleed > 0)) continue;
       const file = path.join(o.out, `postcard-${layout}.html`);
       fs.writeFileSync(file, postcardHtml({ art, fontDir: o.fontDir, qr, url: o.url || "", layout, bleed: o.bleed }));
-      await page.goto(pathToFileURL(file).href);
-      await page.evaluate(() => document.fonts.ready);
+      cleared[layout] = await openPage(page, file);
       await page.pdf({ path: path.join(o.out, files[layout]), preferCSSPageSize: true, printBackground: true });
     }
     // 엽서 미리 보기(한 쪽씩, 3배)
     const p2 = await browser.newPage({ viewport: { width: 400, height: 600 }, deviceScaleFactor: 3 });
-    await p2.goto(pathToFileURL(path.join(o.out, "postcard-card.html")).href);
-    await p2.evaluate(() => document.fonts.ready);
+    await openPage(p2, path.join(o.out, "postcard-card.html"));
     const cards = p2.locator("section.card");
     await cards.nth(0).screenshot({ path: path.join(o.out, "postcard-front.png") });
     await cards.nth(1).screenshot({ path: path.join(o.out, "postcard-back.png") });
@@ -499,6 +522,7 @@ async function main() {
     if (over.front > 0) console.warn(`  주의: 엽서 앞면 글이 캐릭터와 겹쳐요(${Math.round(over.front)}px). 글을 줄여 주세요.`);
     if (over.wide) console.warn("  주의: 엽서 앞면 제목이 가장자리(3mm)에 너무 가까워요. 글을 줄여 주세요.");
     if (over.lineup) console.warn("  주의: 엽서 앞면 캐릭터 줄이 가장자리(1.5mm)에 너무 가까워요.");
+    if (process.env.PRINT_DEBUG) console.log("  글자에 겹쳐 지운 별:", JSON.stringify(cleared));
     console.log(`  현수막: ${bPdf} (${w}×${h}mm) + 같은 이름 .png\n  엽서: ${Object.values(files).map((f) => path.join(o.out, f)).join(", ")}\n  미리 보기: banner-preview.png, postcard-front.png, postcard-back.png`);
   } finally {
     await browser.close();

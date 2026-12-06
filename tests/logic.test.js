@@ -2442,5 +2442,7 @@ test("현수막·엽서: 크기, 알린 상만, 제목 두 줄, 캐릭터 순서
   assert.ok(postcardHtml({ art, layout: "bleed", bleed: 2 }).includes(`size: ${CARD.w + 4}mm ${CARD.h + 4}mm`), "인쇄소용은 사방 2mm 여백");
   assert.ok(postcardHtml({ art, layout: "a4" }).includes("size: 210mm 297mm"));
   assert.equal(sceneSvg({ wU: 100, hU: 148, seed: 5 }), sceneSvg({ wU: 100, hU: 148, seed: 5 }), "배경은 늘 같은 자리에(정해진 수열)");
+  // 글자에 겹친 별을 지우는 clearStars가 찾는 표시(빠지면 "2026."이 "2026:"처럼 보이는 겹침이 다시 생긴다)
+  assert.ok((sceneSvg({ wU: 100, hU: 148, seed: 5 }).match(/class="tw"/g) || []).length > 50, "또렷한 별에 class=\"tw\"");
   assert.deepEqual(announcedPrizes().map((p) => p.key), PRIZES_ANNOUNCED);
 });
