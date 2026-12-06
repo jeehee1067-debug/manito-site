@@ -1507,6 +1507,40 @@ test("피드 '공감 많은 후기': 공감 많은 순 3건, 무효·가린 글�
   assert.deepEqual(pickTop([]), []);
 });
 
+test("피드 '공감 많은 후기' 주차별(12/6): 주차마다 따로 3건, 처음 보일 주차는 공감 받은 후기가 있는 가장 최근 주차", async () => {
+  const { weekTops, defaultWeek } = await import("../src/lib/feedTop.js");
+  const { digestKey, mapWeeks, patchPosts } = await import("../src/lib/feedCache.js");
+  const at = (n) => ({ seconds: n });
+  // 1주차 글은 오래돼 공감이 많고, 2주차 글은 적다(실제 모양) — 전체 3건이면 1주차만 나오지만 주차별로는 2주차도 나온다
+  const docs = [
+    { id: "w1a", slot: 1, likes: 14, createdAt: at(1) }, { id: "w1b", slot: 1, likes: 11, createdAt: at(2) },
+    { id: "w1c", slot: 1, likes: 9, createdAt: at(3) }, { id: "w1d", slot: 1, likes: 9, createdAt: at(4) },
+    { id: "w2a", slot: 2, likes: 8, createdAt: at(10) }, { id: "w2b", slot: 2, likes: 7, createdAt: at(11) },
+    { id: "w2h", slot: 2, likes: 20, hidden: true, review: "", createdAt: at(12) },
+    { id: "w3a", slot: 3, createdAt: at(20) }, // 3주차: 아직 공감 없음
+  ];
+  const t = weekTops(docs);
+  assert.deepEqual(t["1"].map((d) => d.id), ["w1a", "w1b", "w1c"]);
+  assert.deepEqual(t["2"].map((d) => d.id), ["w2a", "w2b"], "가린 글은 빼고");
+  assert.deepEqual(t["3"], [], "공감 받은 글이 없는 주차는 빈 목록");
+  assert.equal(defaultWeek(t), 2, "공감 받은 후기가 있는 가장 최근 주차");
+  assert.equal(defaultWeek({ 1: [], 2: [], 3: [] }), null);
+  // 요약 문서를 다시 쓸지: 주차별 목록이 바뀌어도 다시 쓴다
+  assert.notEqual(digestKey([], [], t), digestKey([], [], { ...t, 2: [] }));
+  // 운영자의 가리기는 주차별 목록에도 바로(가린 후기가 남아 보이지 않게)
+  const hidden = mapWeeks(t, (list) => patchPosts(list, "w2a", { hidden: true, review: "" }));
+  assert.equal(hidden["2"].find((d) => d.id === "w2a").hidden, true);
+  assert.deepEqual(weekTops(hidden["2"])["2"].map((d) => d.id), ["w2b"], "가린 글은 주차별 목록에서 빠진다");
+  // 참여자 쪽: 요약 문서의 weekTop + 새로 읽은 글. 같은 글은 한 번만, 새로 읽은 쪽 공감 수로
+  const { weekTopOf } = await import("../src/lib/feedTop.js");
+  const stale = { weekTop: { 1: [{ id: "w1a", slot: 1, likes: 3, createdAt: at(1) }], 2: [], 3: [] } };
+  const fresh = [{ id: "w1a", slot: 1, likes: 5, createdAt: at(1) }, { id: "w2a", slot: 2, likes: 1, createdAt: at(10) }, { id: "w2a", slot: 2, likes: 1, createdAt: at(10) }];
+  const merged = weekTopOf(stale, fresh);
+  assert.deepEqual(merged["1"].map((d) => [d.id, d.likes]), [["w1a", 5]], "새로 읽은 공감 수");
+  assert.deepEqual(merged["2"].map((d) => d.id), ["w2a"], "요약이 공감 전에 쓰였어도 나오고, 두 번 나오지 않는다");
+  assert.deepEqual(weekTopOf(null, [])["1"], [], "요약도 글도 없으면 빈 목록");
+});
+
 test("피드 기억: LIST_TTL 안에서만 쓰고, 더 많이 필요하거나 forgetFeed 뒤에는 새로 읽는다", async () => {
   const { LIST_TTL, feedCache, freshList, forgetFeed } = await import("../src/lib/feedCache.js");
   forgetFeed();

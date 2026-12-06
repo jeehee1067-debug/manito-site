@@ -6,10 +6,14 @@
 //   공감 수·처음 쓴 감사 답장은 "새 글 확인"을 눌러야 최신이 된다.
 // - 운영자의 무효·가리기·답장 지우기는 patchFeedDigest로 요약 문서에도 바로 반영한다(가린 후기가 요약에 남아 보이지 않게).
 // - 새 글 확인·더 보기·내가 쓴 뒤(forgetFeed)에는 지금처럼 feed를 직접 읽는다.
+// - 주차별 공감 많은 후기(weekTop, 12/6): 운영자 화면이 피드 전체를 구독해 주차마다 고른다(주차·공감 순 질의는 복합 색인이 필요해서 —
+//   색인을 따로 만들지 않으려고). 참여자는 요약 문서의 weekTop을 쓰고, "새 글 확인" 때도 요약 문서를 한 번 더 읽어 최신 weekTop을 받는다.
+//   요약 문서에 weekTop이 아직 없으면(예전 요약) 읽어 둔 글(최근 글 + 공감 많은 글)로 주차별로 고른다.
 import { useEffect, useRef, useState } from "react";
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase.js";
-import { digestKey, feedCache, mergeDigest, overlayPosts, patchPosts } from "./feedCache.js";
+import { digestKey, feedCache, mapWeeks, mergeDigest, overlayPosts, patchPosts } from "./feedCache.js";
+import { weekTopOf, weekTops } from "./feedTop.js";
 
 export const PAGE = 30;
 export const TOP_FETCH = 6;
@@ -21,7 +25,7 @@ const topQuery = () => query(collection(db, "feed"), orderBy("likes", "desc"), l
 
 /**
  * 피드 읽기. refresh: "새 글 확인", count > PAGE: "더 보기".
- * 반환 { list, top }. top이 null이면 공감 많은 글은 그대로 둔다("더 보기").
+ * 반환 { list, top, weekTop }. top·weekTop이 null이면 공감 많은 글은 그대로 둔다("더 보기").
  */
 export async function loadFeed({ count = PAGE, refresh = false } = {}) {
   const now = Date.now();
@@ -38,20 +42,28 @@ export async function loadFeed({ count = PAGE, refresh = false } = {}) {
       const edited = e ? e.docs.map(toPost) : [];
       const list = overlayPosts(mergeDigest(dg.recent, s.docs.map(toPost), count), edited);
       const top = overlayPosts(Array.isArray(dg.top) ? dg.top : [], edited);
+      const weekTop = weekTopOf(dg, [...list, ...top]);
       feedCache.list = { at: now, count, docs: list };
       feedCache.top = { at: now, docs: top };
-      return { list, top };
+      feedCache.weekTop = weekTop;
+      return { list, top, weekTop };
     }
   }
   const withTop = count === PAGE || refresh;
-  const [ls, ts] = await Promise.all([getDocs(recentQuery(count)), withTop ? getDocs(topQuery()) : null]);
+  const [ls, ts, ds] = await Promise.all([
+    getDocs(recentQuery(count)),
+    withTop ? getDocs(topQuery()) : null,
+    withTop ? getDoc(digestRef()).catch(() => null) : null,
+  ]);
   const list = ls.docs.map(toPost);
   feedCache.list = { at: now, count, docs: list };
   feedCache.forceFull = false;
-  if (!ts) return { list, top: null };
+  if (!ts) return { list, top: null, weekTop: null };
   const top = ts.docs.map(toPost);
+  const weekTop = weekTopOf(ds?.exists() ? ds.data() : null, [...list, ...top]);
   feedCache.top = { at: now, docs: top };
-  return { list, top };
+  feedCache.weekTop = weekTop;
+  return { list, top, weekTop };
 }
 
 // 운영자의 무효·가리기·답장 지우기를 요약 문서에도 바로 반영한다(요약이 없으면 아무것도 안 함).
@@ -60,22 +72,37 @@ export async function patchFeedDigest(feedId, patch) {
     const s = await tx.get(digestRef());
     if (!s.exists()) return;
     const dg = s.data();
-    tx.update(digestRef(), { recent: patchPosts(dg.recent || [], feedId, patch), top: patchPosts(dg.top || [], feedId, patch) });
+    tx.update(digestRef(), {
+      recent: patchPosts(dg.recent || [], feedId, patch),
+      top: patchPosts(dg.top || [], feedId, patch),
+      ...(dg.weekTop ? { weekTop: mapWeeks(dg.weekTop, (list) => patchPosts(list, feedId, patch)) } : {}),
+    });
   });
 }
 
-// 운영자·공동 운영자 화면에서만(App.jsx). 최근 글과 공감 많은 글을 구독해 요약 문서를 최신으로 둔다.
-// 읽기: 열 때 PAGE + TOP_FETCH + 1건, 그 뒤 바뀐 글마다 1건. 쓰기: 내용이 바뀌었을 때만(여러 운영자 화면이 열려 있어도 같은 내용이면 안 씀).
+// 운영자·공동 운영자 화면에서만(App.jsx). 피드 전체를 구독해 최근 글·공감 많은 글·주차별 공감 많은 글로 요약 문서를 최신으로 둔다.
+// 읽기: 열 때 피드 글 수 + 1건(12/6 기준 약 150건. 운영 화면 "인증 검토"의 피드 구독과 같은 질의라 둘 다 열려 있으면 한 번만 읽는다),
+// 그 뒤 바뀐 글마다 1건. 쓰기: 내용이 바뀌었을 때만(여러 운영자 화면이 열려 있어도 같은 내용이면 안 씀).
+// 예전에는 최근 PAGE건 + 공감 많은 TOP_FETCH건만 구독했는데, 주차별로 고르려면 글이 다 있어야 한다(주차·공감 순 질의는 복합 색인이 필요).
 export function FeedDigestWriter() {
+  const all = useRef(null); // 피드 전체
   const recent = useRef(null);
   const top = useRef(null);
+  const weekTop = useRef(null);
   const written = useRef(null); // 지금 요약 문서의 내용(digestKey)
   const [tick, setTick] = useState(0);
   const bump = () => setTick((n) => n + 1);
-  useEffect(() => onSnapshot(recentQuery(PAGE), (s) => { recent.current = s.docs.map(toPost); bump(); }, () => {}), []);
-  useEffect(() => onSnapshot(topQuery(), (s) => { top.current = s.docs.map(toPost); bump(); }, () => {}), []);
+  useEffect(() => onSnapshot(collection(db, "feed"), (s) => {
+    const docs = s.docs.map(toPost);
+    all.current = docs;
+    const t = (d) => (d.createdAt?.seconds ?? Number.MAX_SAFE_INTEGER); // 아직 서버 시각이 없는 글은 가장 새것으로
+    recent.current = [...docs].sort((a, b) => t(b) - t(a)).slice(0, PAGE);
+    top.current = [...docs].sort((a, b) => (b.likes || 0) - (a.likes || 0)).slice(0, TOP_FETCH);
+    weekTop.current = weekTops(docs);
+    bump();
+  }, () => {}), []);
   useEffect(() => onSnapshot(digestRef(), (s) => {
-    written.current = s.exists() ? digestKey(s.data().recent || [], s.data().top || []) : "";
+    written.current = s.exists() ? digestKey(s.data().recent || [], s.data().top || [], s.data().weekTop || {}) : "";
     bump();
   }, () => {}), []);
   // 바뀌면 DIGEST_DELAY 뒤에 그때의 최신 내용으로 한 번 쓴다. 그사이 또 바뀌어도 타이머를 다시 걸지 않는다
@@ -83,12 +110,12 @@ export function FeedDigestWriter() {
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
-    if (!recent.current || !top.current || written.current === null || timer.current) return;
-    if (digestKey(recent.current, top.current) === written.current) return;
+    if (!all.current || written.current === null || timer.current) return;
+    if (digestKey(recent.current, top.current, weekTop.current) === written.current) return;
     timer.current = setTimeout(() => {
       timer.current = null;
-      if (digestKey(recent.current, top.current) === written.current) return;
-      setDoc(digestRef(), { v: 1, at: serverTimestamp(), recent: recent.current, top: top.current }).catch(() => {});
+      if (digestKey(recent.current, top.current, weekTop.current) === written.current) return;
+      setDoc(digestRef(), { v: 2, at: serverTimestamp(), recent: recent.current, top: top.current, weekTop: weekTop.current }).catch(() => {});
     }, DIGEST_DELAY);
   }, [tick]);
   return null;
