@@ -2409,34 +2409,38 @@ test("보안 규칙의 쪽지 글자 수(deliveries·angelGifts message)가 NOTE
 });
 
 // 송년회 현수막·자리 엽서(tools/print): 규칙 탭에서 알리지 않은 상(2~6등)의 금액은 적지 않는다
-import { bannerHtml, postcardHtml, sceneSvg, fontCss as printFonts, EVENT as PRINT_EVENT, announcedPrizes, CARD } from "../tools/print/print.mjs";
+import { bannerHtml, postcardHtml, sceneSvg, EVENT as PRINT_EVENT, LINEUP, announcedPrizes, CARD } from "../tools/print/print.mjs";
 import { PRIZES_ANNOUNCED } from "../src/config/prizes.js";
-test("현수막·엽서: 크기, 알린 상만, 행사 이름, 금박 글자는 SVG로", () => {
-  const art = { leaders: ["", "", "", ""] };
+test("현수막·엽서: 크기, 알린 상만, 제목 두 줄, 캐릭터 순서", () => {
+  // 그림 대신 표시 글자(캐릭터 그림은 번호 순서로 넘기고, 놓는 순서는 LINEUP이 정한다)
+  const art = { tree: "", giftRed: "", giftGreen: "", holly: "", hat: "", bow: "", leaders: ["L1.png", "L2.png", "L3.png", "L4.png"] };
   const titleSize = (w, h) => Number(bannerHtml({ w, h, art }).match(/--t: calc\(var\(--u\) \* ([\d.]+)\)/)[1]);
-  for (const [w, h] of [[3000, 700], [2000, 600], [1500, 600], [5000, 900]]) {
+  for (const [w, h] of [[3000, 700], [2000, 600], [5000, 900]]) {
     const banner = bannerHtml({ w, h, art });
     assert.ok(banner.includes(`size: ${w}mm ${h}mm`) && banner.includes(PRINT_EVENT.subtitle), `현수막 ${w}×${h}`);
-    assert.ok(titleSize(w, h) >= 9 && titleSize(w, h) <= 24, `제목 글자 크기는 가운데 자리에 맞춘다(${titleSize(w, h)}u)`);
+    assert.ok(banner.includes(PRINT_EVENT.title[0]) && banner.includes(PRINT_EVENT.title[1]), "현수막 제목 두 줄");
+    assert.ok(titleSize(w, h) >= 9 && titleSize(w, h) <= 21, `제목 글자 크기는 가운데 자리에 맞춘다(${titleSize(w, h)}u)`);
   }
-  assert.ok(titleSize(1500, 600) < titleSize(3000, 700), "가로가 짧으면 제목을 줄인다");
+  assert.ok(titleSize(2000, 600) < titleSize(3000, 700), "가로가 짧으면 제목을 줄인다");
+  // 사용자가 정함 12/6: 맨 오른쪽 남자 캐릭터(4번)를 맨 왼쪽으로
+  const order = (html) => [...html.matchAll(/class="leader" src="L(\d)\.png"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(LINEUP.order, [4, 1, 2, 3]);
+  assert.deepEqual(order(bannerHtml({ w: 3000, h: 700, art })), [4, 1, 2, 3], "현수막 캐릭터 순서");
+  assert.deepEqual(order(postcardHtml({ art, layout: "card" })), [4, 1, 2, 3], "엽서 캐릭터 순서");
   const hidden = [PRIZES.bestManito, PRIZES.bestReview, ...PRIZES.tiers].filter((p) => !PRIZES_ANNOUNCED.includes(p.key));
   for (const layout of ["card", "bleed", "a4"]) {
     const html = postcardHtml({ art, layout, bleed: 2 });
     assert.ok(html.includes(PRINT_EVENT.subtitle) && html.includes("To. 나의 마니또"), layout);
+    assert.ok(html.includes(PRINT_EVENT.title[0]) && PRINT_EVENT.title[1].split(" ").every((w) => html.includes(w)), "엽서 제목");
     assert.ok(html.includes(PRIZES.grand.prize), "1등은 알린 상");
     for (const p of hidden) assert.ok(!html.includes(p.prize), `알리지 않은 상의 금액(${p.label} ${p.prize})은 엽서에 없다`);
-    // CSS 그러데이션 글자는 PDF에서 가는 줄이 생긴다(12/6 확인) — 금박 글자는 SVG 글자로만
+    // CSS 그러데이션 글자(background-clip: text)는 PDF에서 가는 줄이 생긴다(12/6 확인) — 쓰지 않는다
     assert.ok(!html.includes("background-clip"), "background-clip: text를 쓰지 않는다");
-    assert.ok(html.includes('fill="url(#foil)"') && html.includes('id="foil"'));
   }
   assert.ok(!bannerHtml({ w: 3000, h: 700, art }).includes("background-clip"));
   assert.ok(postcardHtml({ art, layout: "card" }).includes(`size: ${CARD.w}mm ${CARD.h}mm`), "엽서 100×148mm");
   assert.ok(postcardHtml({ art, layout: "bleed", bleed: 2 }).includes(`size: ${CARD.w + 4}mm ${CARD.h + 4}mm`), "인쇄소용은 사방 2mm 여백");
   assert.ok(postcardHtml({ art, layout: "a4" }).includes("size: 210mm 297mm"));
   assert.equal(sceneSvg({ wU: 100, hU: 148, seed: 5 }), sceneSvg({ wU: 100, hU: 148, seed: 5 }), "배경은 늘 같은 자리에(정해진 수열)");
-  const f = printFonts("/없는/폴더");
-  assert.equal(typeof f.local, "boolean");
-  assert.ok(f.css.includes("Noto Serif KR") || f.css.includes("Noto+Serif+KR"), "세리프 글꼴(패키지가 없으면 웹 글꼴)");
   assert.deepEqual(announcedPrizes().map((p) => p.key), PRIZES_ANNOUNCED);
 });

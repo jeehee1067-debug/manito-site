@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// 송년회 현수막과 자리마다 두는 엽서. 인쇄용 PDF와 미리 보기 PNG를 만든다. Firestore를 부르지 않는다.
-//   npm i --no-save @fontsource/noto-serif-kr @fontsource/cormorant-garamond pretendard     ← 글꼴(한 번만)
-//   node tools/print/print.mjs --out <폴더> [--banner 3000x700] [--url <사이트 주소>] [--bleed 2] [--font-dir <node_modules 폴더>]
+// 송년회 현수막과 자리마다 두는 엽서(사용자가 정함, 12/6: "현수막은 더 작게, 사이트 이미지와 비슷하되 더 세련되게 연말 느낌 물씬,
+// 팸플릿은 작은 엽서 크기 양면"). 인쇄용 PDF와 미리 보기 PNG를 만든다. Firestore를 부르지 않는다.
+//   node tools/print/print.mjs --out <폴더> [--font-dir <Galmuri 글꼴 폴더>] [--banner 3000x700] [--url <사이트 주소>] [--bleed 2]
 // 결과:
 //   banner-<가로>x<세로>.pdf    현수막(실제 크기, mm). 현수막 업체에 보낸다. 같은 이름 .png는 그림 파일로 달라는 업체용(실제 크기 약 96dpi)
 //   postcard-100x148.pdf        엽서 앞·뒤 2쪽(재단 크기 그대로)
 //   postcard-bleed.pdf          인쇄소용: 사방 --bleed(기본 2)mm 여백을 더한 작업 크기(104×152mm). 배경이 여백까지 이어진다
 //   postcard-a4-4up.pdf         사무실 프린터용: A4 한 장에 4장(97%로 줄여 프린터 여백 안에). 양면 "긴 쪽으로 넘기기" 인쇄 뒤 자른다 — 51명이면 13장
 //   banner-preview.png, postcard-front.png, postcard-back.png   미리 보기
-// 디자인(사용자가 정함, 12/6: "현수막은 더 작게, 사이트 이미지와 비슷하되 더 세련되고 고급스럽게, 연말 느낌 물씬, 팸플릿은 작은 엽서 크기 양면"):
-//   연말 파티 초대장처럼 — 짙은 네이비 바탕, 샴페인 골드 글자(세리프), 가는 금선 테두리, 솔가지와 늘어뜨린 오너먼트, 금빛 가루.
-//   사이트와의 연결은 로그인 화면의 주인공(크리스마스 소품을 든 캐릭터 네 명)을 조명 아래 세운 것으로 남겼다. 픽셀 글꼴·픽셀 트리·알록달록 전구는 쓰지 않는다.
-//   장식은 모두 SVG(벡터)라 크게 뽑아도 깨지지 않는다.
+// 디자인: 사이트 로그인 화면(산타 모자 로고, 크리스마스 소품을 든 캐릭터 네 명, 트리·선물, 금색 말풍선 띠·빨간 리본)을 그대로 따르되
+//   밤하늘 그러데이션·금빛 보케·늘어진 전구 줄·눈 언덕으로 연말 분위기를 더했다. 전구·보케·눈은 SVG(벡터)라 크게 뽑아도 깨지지 않는다.
+//   12/6: 이 안 뒤에 초대장(네이비·골드 세리프)·발랄한 시안 여러 개를 거쳐 사용자가 이 안으로 돌아왔다("그냥 이게 제일 나았던 거 같다").
+//   그때 바꾼 것: 제목 "2026 Foundry 분석기술팀 S1 FA PJT" + "Year-end Party"(두 줄), 캐릭터는 흰 스티커 테두리·살짝 기울임, 맨 오른쪽 남자 캐릭터를 맨 왼쪽으로.
 // 글은 아래 EVENT에서 고친다(시각·장소·순서를 정하면 고치고 다시 만든다).
 // 규칙 탭과 같게 2~6등의 금액·인원은 적지 않는다(PRIZES_ANNOUNCED에 있는 상만 — npm test가 확인). 이름·짝도 없다.
 // --url을 주면 엽서 뒷면에 사이트 QR 코드를 넣는다(npm 패키지 qrcode가 필요: npm i --no-save qrcode).
@@ -27,27 +27,35 @@ const ROOT = path.resolve(HERE, "../..");
 // ── 고칠 곳 ─────────────────────────────────────────────────────────────────
 const grand = PRIZES.grand;
 export const EVENT = {
-  overline: "S1FA MANITO · YEAR-END PARTY",
-  title: ["2026 S1FA", "송년회"], // 현수막은 한 줄로 이어 쓰고, 엽서는 "2026" / "송년회"로 나눠 쓴다
+  kicker: "S1FA MANITO · 2026. 12. 9",
+  // 제목 두 줄: 첫 줄은 작게(산타 모자), 둘째 줄은 크게(금색). 엽서는 둘째 줄을 띄어쓰기에서 한 번 더 나눈다
+  // (사용자가 정함 12/6: "2026 S1FA 송년회"에서 바꿈)
+  title: ["2026 Foundry 분석기술팀 S1 FA PJT", "Year-end Party"],
   subtitle: "마니또, 이제 정체를 공개합니다",
-  date: "2026. 12. 9. WED",
-  time: "", // 예: "PM 3:00" (정해지면 넣는다. 비어 있으면 적지 않는다)
+  ribbon: "MERRY CHRISTMAS & HAPPY NEW YEAR",
+  date: "2026. 12. 9 (수)",
+  time: "", // 예: "오후 3시" (정해지면 넣는다. 비어 있으면 적지 않는다)
   place: "", // 예: 식당 이름
-  greeting: "Merry Christmas & Happy New Year",
   // 엽서 뒷면: 오늘의 순서(시각은 정해지면 time에 "15:00"처럼 넣는다)
   program: [
     { time: "", title: "3주 결산 영상", desc: "숫자로 돌아보는 우리의 3주" },
-    { time: "", title: "마니또 정체 공개", desc: "이름이 불리면 일어나 주세요" },
+    { time: "", title: "마니또 정체 공개", desc: "이름이 불리면 일어나 주세요!" },
     { time: "", title: "명탐정 · 수호천사 · 칭호", desc: "가장 먼저 알아챈 사람은?" },
-    { time: "", title: "시상 · 추첨", desc: `${grand.label} ${grand.prize}` },
+    { time: "", title: "시상 · 추첨", desc: `${grand.label} ${grand.prize}!` },
     { time: "", title: "저녁 식사", desc: "즐거운 연말 보내세요" },
   ],
   // 휴대폰 안내(결과 탭 "나의 3주 결산"이 배포돼 있을 때 맞는 글). 빼려면 ""로
   phone: "사이트 결과 탭을 열어 두세요. 무대에서 공개되는 대로 '나의 3주 결산'이 하나씩 열려요.",
   // 엽서 뒷면 아래: 내 마니또에게 써서 건네는 칸
-  noteOverline: "A NOTE FOR MY MANITO",
   noteTitle: "정체가 공개되면, 내 마니또에게 한마디 써서 건네 주세요",
 };
+
+// 캐릭터(src/assets/xmas/leader1~4.png)를 왼쪽부터 놓는 순서, 자리마다 기울기(도)와 올림(캐릭터 키의 %).
+// 사용자가 정함 12/6: 맨 오른쪽 남자 캐릭터(4번)를 맨 왼쪽으로, 시안처럼 흰 테두리 스티커가 살짝 기울어 붙은 모양으로
+export const LINEUP = { order: [4, 1, 2, 3], tilt: [-4, 3, -3, 2], lift: [0.5, 2.9, 0, 1.9] };
+// 흰 스티커 테두리 두께와 그림 둘레 여백(캐릭터 키에 대한 비율). 테두리·그림자는 그림 파일에 미리 그려 넣는다
+// (PDF로 뽑을 때 CSS 필터는 낮은 해상도로 바뀔 수 있어서). 여백만큼 바깥 여백을 빼서 자리는 캐릭터 크기 그대로 차지한다
+export const STICKER = { line: 1 / 60, pad: 0.09 };
 
 // 금액을 적어도 되는 상(규칙 탭에서 이미 알린 것)
 export const announcedPrizes = () => [PRIZES.grand, PRIZES.bestManito, PRIZES.bestReview, ...PRIZES.tiers].filter((p) => PRIZES_ANNOUNCED.includes(p.key));
@@ -67,242 +75,179 @@ function args(argv) {
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const dataUri = (file, type) => `data:${type};base64,${fs.readFileSync(file).toString("base64")}`;
-const r2 = (n) => Number(n.toFixed(2));
+const r1 = (n) => Number(n.toFixed(2));
 
-// ── 글꼴: 한글 세리프(Noto Serif KR) · 영문 세리프(Cormorant Garamond) · 본문 고딕(Pretendard) ──
-// npm 패키지가 있으면(--font-dir 또는 이 저장소의 node_modules) 그 파일을 쓰고, 없으면 웹 글꼴(Google Fonts·jsDelivr)을 불러온다
-export function fontCss(fontDir) {
-  const dirs = [fontDir, path.join(ROOT, "node_modules")].filter(Boolean);
-  const find = (rel) => dirs.map((d) => path.join(d, rel)).find((f) => fs.existsSync(f));
-  const serif = (w, sub) => find(`@fontsource/noto-serif-kr/files/noto-serif-kr-${sub}-${w}-normal.woff2`);
-  const corm = (w, st) => find(`@fontsource/cormorant-garamond/files/cormorant-garamond-latin-${w}-${st}.woff2`);
-  const sans = (name) => find(`pretendard/dist/web/static/woff2/Pretendard-${name}.woff2`);
-  const faces = [];
-  const face = (family, file, weight, style = "normal", range = "") => file && faces.push(
-    `@font-face { font-family: "${family}"; src: url("${pathToFileURL(file).href}") format("woff2"); font-weight: ${weight}; font-style: ${style};${range ? ` unicode-range: ${range};` : ""} }`);
-  const LATIN = "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD";
-  for (const w of [400, 500, 600, 700, 900]) { face("Noto Serif KR", serif(w, "korean"), w); face("Noto Serif KR", serif(w, "latin"), w, "normal", LATIN); }
-  for (const w of [500, 600, 700]) { face("Cormorant Garamond", corm(w, "normal"), w); face("Cormorant Garamond", corm(w, "italic"), w, "italic"); }
-  for (const [name, w] of [["Light", 300], ["Regular", 400], ["Medium", 500], ["SemiBold", 600]]) face("Pretendard", sans(name), w);
-  const local = Boolean(serif(700, "korean") && corm(600, "normal") && sans("Regular"));
-  if (local) return { local, css: `<style>${faces.join("\n")}</style>` };
-  return {
-    local,
-    css: `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Noto+Serif+KR:wght@400;500;600;700;900&display=swap">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">`,
-  };
+function fontCss(fontDir) {
+  if (!fontDir) return `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css">`;
+  const f = (file) => dataUri(path.join(fontDir, file), "font/woff2");
+  return `<style>
+  @font-face { font-family: "Galmuri11"; src: url("${f("Galmuri11.woff2")}") format("woff2"); font-weight: 400; }
+  @font-face { font-family: "Galmuri11"; src: url("${f("Galmuri11-Bold.woff2")}") format("woff2"); font-weight: 700; }
+  </style>`;
 }
 
 const BASE_CSS = `
-  :root { --night:#080d1f; --navy:#111c3a; --gold:#d9b56a; --goldl:#f3dca2; --goldd:#a8843c; --ivory:#f7f1e3; --wine:#7d1f2b; --ink:#16203c;
-    --display: "Cormorant Garamond", "Noto Serif KR", serif; --serif: "Noto Serif KR", "Cormorant Garamond", serif; --sans: "Pretendard", "Malgun Gothic", sans-serif; }
+  :root { --ink:#1d2029; --night:#0d1531; --navy:#16244a; --gold:#e8b83b; --goldl:#ffe6a3; --cream:#fff6e0; --red:#b8322a; --green:#2e8b4f; --paper:#fbf8ef; --blue:#3d6ea8; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: var(--sans); word-break: keep-all; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1; }
+  body { font-family: "Galmuri11", "Malgun Gothic", sans-serif; word-break: keep-all; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   img { display: block; }
-  .ft { display: block; width: 100%; height: 1.2em; overflow: visible; }
 `;
-// 금박 글자: CSS 그러데이션 글자(background-clip: text)는 PDF로 뽑으면 글자 상자 가장자리에 가는 줄이 생겨서(12/6 확인), SVG 글자에 그러데이션을 채운다
-const FOIL_DEFS = `<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs><linearGradient id="foil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3cd"/><stop offset=".34" stop-color="#ecd08a"/><stop offset=".6" stop-color="#c49a48"/><stop offset=".82" stop-color="#e9cf8f"/><stop offset="1" stop-color="#b98f3e"/></linearGradient></defs></svg>`;
-const foil = (inner) => `<svg class="ft" xmlns="http://www.w3.org/2000/svg"><text x="50%" y=".9em" text-anchor="middle" fill="url(#foil)">${inner}</text></svg>`;
 
-// 정해진 수열(늘 같은 자리에 장식이 오게)
+// 정해진 수열(늘 같은 자리에 눈·보케가 오게)
 function rng(seed) {
   let s = seed;
   return () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
 }
 
-// ── 장식(SVG 조각) ───────────────────────────────────────────────────────────
-// 솔가지: 굽은 줄기를 따라 양쪽으로 바늘잎. (x, y)에서 ang(도) 방향으로 len만큼
-function pineBranch(rnd, x, y, ang, len, s = 1) {
-  const rad = (ang * Math.PI) / 180, bend = (rnd() - 0.5) * 0.5;
-  const x2 = x + Math.cos(rad) * len, y2 = y + Math.sin(rad) * len;
-  const cx = (x + x2) / 2 - Math.sin(rad) * len * bend * 0.4, cy = (y + y2) / 2 + Math.cos(rad) * len * bend * 0.4 + len * 0.06;
-  const greens = ["#1d5240", "#27664f", "#174535", "#2f7558", "#1f5a46"];
-  const out = [`<path d="M${r2(x)},${r2(y)}Q${r2(cx)},${r2(cy)} ${r2(x2)},${r2(y2)}" fill="none" stroke="#5c4a25" stroke-width="${r2(0.22 * s)}" stroke-linecap="round"/>`];
-  const n = Math.round(len / (0.42 * s));
-  for (let i = 2; i <= n; i++) {
-    const t = i / n, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
-    const px = a * x + b * cx + c * x2, py = a * y + b * cy + c * y2;
-    const tx = 2 * (1 - t) * (cx - x) + 2 * t * (x2 - cx), ty = 2 * (1 - t) * (cy - y) + 2 * t * (y2 - cy);
-    const ta = Math.atan2(ty, tx);
-    for (const side of [-1, 1]) {
-      const na = ta + side * (0.55 + rnd() * 0.3), L = (2.6 + rnd() * 1.4) * (1 - 0.55 * t) * s;
-      const gold = rnd() < 0.1;
-      out.push(`<line x1="${r2(px)}" y1="${r2(py)}" x2="${r2(px + Math.cos(na) * L)}" y2="${r2(py + Math.sin(na) * L)}" stroke="${gold ? "#d9b56a" : greens[Math.floor(rnd() * greens.length)]}" stroke-width="${r2((gold ? 0.13 : 0.17) * s)}" stroke-linecap="round" opacity="${gold ? 0.9 : r2(0.75 + rnd() * 0.25)}"/>`);
-    }
-  }
-  return out.join("");
-}
-
-// 늘어뜨린 오너먼트: 금실 + 공(금·샴페인·와인) 또는 별
-function ornament(id, x, len, kind, r) {
-  const thread = `<line x1="${x}" y1="0" x2="${x}" y2="${r2(len - r)}" stroke="#d9b56a" stroke-width="${r2(Math.max(0.09, r * 0.045))}" opacity=".85"/>`;
-  if (kind === "star") {
-    const pts = Array.from({ length: 10 }, (_, i) => {
-      const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r * 1.05;
-      return `${r2(x + Math.cos(a) * rr)},${r2(len + Math.sin(a) * rr)}`;
-    }).join(" ");
-    return `${thread}<circle cx="${x}" cy="${len}" r="${r2(r * 2.6)}" fill="url(#${id}halo)"/><polygon points="${pts}" fill="url(#${id}star)"/>`;
-  }
-  return `${thread}<circle cx="${x}" cy="${len}" r="${r2(r * 2.2)}" fill="url(#${id}halo)" opacity=".7"/>
-    <rect x="${r2(x - r * 0.2)}" y="${r2(len - r * 1.22)}" width="${r2(r * 0.4)}" height="${r2(r * 0.3)}" rx="${r2(r * 0.06)}" fill="#c9a352"/>
-    <circle cx="${x}" cy="${len}" r="${r}" fill="url(#${id}${kind})"/>
-    <ellipse cx="${r2(x - r * 0.36)}" cy="${r2(len - r * 0.42)}" rx="${r2(r * 0.2)}" ry="${r2(r * 0.3)}" fill="#fff" opacity=".5" transform="rotate(-28 ${r2(x - r * 0.36)} ${r2(len - r * 0.42)})"/>`;
-}
-
-// 금빛 전구로 감은 트리(점으로 그린 나선) + 꼭대기 별 + 선으로 그린 선물 상자 둘
-function lightTree(id, rnd, cx, top, h, rad) {
-  const out = [`<ellipse cx="${cx}" cy="${r2(top + h + 0.6)}" rx="${r2(rad * 1.5)}" ry="${r2(rad * 0.16)}" fill="url(#${id}floor)"/>`];
-  const k = h / 54;
-  // 안쪽에 흩뿌린 금가루(원뿔 모양)
-  for (let i = 0; i < 170; i++) {
-    const t = Math.sqrt(rnd()), R = rad * t * 0.92, x = cx + (rnd() * 2 - 1) * R, y = top + t * h * 0.98;
-    out.push(`<circle cx="${r2(x)}" cy="${r2(y)}" r="${r2((0.1 + rnd() * 0.16) * k)}" fill="#f3dca2" opacity="${r2(0.18 + rnd() * 0.4)}"/>`);
-  }
-  // 전구 줄(나선): 앞쪽은 밝고 크게, 뒤쪽은 옅게
-  const turns = 8.5, steps = 360;
-  for (let i = 0; i <= steps; i++) {
-    const t = Math.pow(i / steps, 0.8), th = t * turns * 2 * Math.PI, R = rad * (0.03 + 0.97 * t), z = Math.sin(th);
-    const x = cx + Math.cos(th) * R, y = top + t * h + z * R * 0.09;
-    const front = (z + 1) / 2, rr = (0.2 + 0.3 * front) * (0.8 + rnd() * 0.5) * k;
-    if (front > 0.55 && i % 4 === 0) out.push(`<circle cx="${r2(x)}" cy="${r2(y)}" r="${r2(rr * 3.6)}" fill="url(#${id}halo)" opacity="${r2(0.3 + 0.45 * front)}"/>`);
-    out.push(`<circle cx="${r2(x)}" cy="${r2(y)}" r="${r2(rr)}" fill="${rnd() < 0.8 ? "#f3dca2" : "#fff7e0"}" opacity="${r2(0.22 + 0.78 * front)}"/>`);
-  }
-  const sr = h * 0.075, sy = top - sr * 0.5;
-  const pts = Array.from({ length: 10 }, (_, i) => {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? sr * 0.44 : sr;
-    return `${r2(cx + Math.cos(a) * rr)},${r2(sy + Math.sin(a) * rr)}`;
-  }).join(" ");
-  out.push(`<circle cx="${cx}" cy="${r2(sy)}" r="${r2(sr * 3)}" fill="url(#${id}halo)"/><polygon points="${pts}" fill="url(#${id}star)"/>`);
-  // 선물 상자(금선)
-  const base = top + h + 0.4, sw = r2(h * 0.006 + 0.1);
-  const box = (bx, w, hh) => `<g fill="none" stroke="#d9b56a" stroke-width="${sw}" stroke-linejoin="round">
-    <rect x="${r2(bx)}" y="${r2(base - hh)}" width="${r2(w)}" height="${r2(hh)}" fill="#0d1630"/>
-    <path d="M${r2(bx + w / 2)},${r2(base - hh)}V${r2(base)}M${r2(bx)},${r2(base - hh * 0.62)}H${r2(bx + w)}"/>
-    <path d="M${r2(bx + w / 2)},${r2(base - hh)}c${r2(-w * 0.34)},${r2(-hh * 0.5)} ${r2(-w * 0.5)},${r2(-hh * 0.1)} 0,0c${r2(w * 0.34)},${r2(-hh * 0.5)} ${r2(w * 0.5)},${r2(-hh * 0.1)} 0,0"/></g>`;
-  out.push(box(cx + rad * 0.62, h * 0.2, h * 0.17), box(cx + rad * 0.62 + h * 0.23, h * 0.15, h * 0.12), box(cx - rad * 1.02, h * 0.16, h * 0.13));
-  return out.join("");
-}
-
-// 테두리: 모서리를 한 칸 들여 접은 금선 두 줄
-function frame(x0, y0, x1, y1, n, sw, color = "#d9b56a") {
-  const p = (a, b, c, d, k) => `M${r2(a + k)},${r2(b)}H${r2(c - k)}V${r2(b + k)}H${r2(c)}V${r2(d - k)}H${r2(c - k)}V${r2(d)}H${r2(a + k)}V${r2(d - k)}H${r2(a)}V${r2(b + k)}H${r2(a + k)}Z`;
-  const g = n * 0.45;
-  return `<path d="${p(x0, y0, x1, y1, n)}" fill="none" stroke="${color}" stroke-width="${sw}"/><path d="${p(x0 + g, y0 + g, x1 - g, y1 - g, n)}" fill="none" stroke="${color}" stroke-width="${r2(sw * 0.45)}" opacity=".7"/>`;
-}
-
-/**
- * 배경 한 장(SVG): 밤하늘·금빛 가루·보케·솔가지·오너먼트·테두리·(있으면) 조명과 트리.
- * 단위는 u. frameInset: 테두리까지 거리, hang: [{ x, len, kind, r }], pine: 솔가지 크기(0이면 없음),
- * stage: { cx, y, rx } 캐릭터가 서는 자리(조명·바닥 선), tree: { cx, top, h, rad }
- */
-export function sceneSvg({ wU, hU, seed = 7, frameInset = 4.5, notch = 2.2, frameW = 0.16, hang = [], pine = 1, stage = null, tree = null, off = 0, calm = [] }) {
-  const rnd = rng(seed), id = `s${seed}`, area = (wU * hU) / 10000;
-  const quiet = (x, y, m = 0) => calm.some((c) => x > c.x0 - m && x < c.x1 + m && y > c.y0 - m && y < c.y1 + m);
+// ── 배경(밤하늘·보케·눈·전구 줄·눈 언덕): 크기를 u 단위로 받는 SVG 한 장 ───────────
+// wU×hU: 그림 크기(u), lightsH: 전구 줄이 늘어지는 깊이(u), ground: 눈 언덕 높이(u), calm: 가운데 글자 자리(보케·큰 눈을 줄인다)
+export function sceneSvg({ wU, hU, seed = 7, lightsH = 7, ground = 13, swag = 34, bulb = 1 }) {
+  const rnd = rng(seed);
+  const area = (wU * hU) / 10000;
+  const id = `s${seed}`;
+  const bulbs = ["#ffd97a", "#ff6f61", "#ffd97a", "#5fcf8f", "#ffd97a", "#fff1cc"];
   const defs = [
-    `<linearGradient id="${id}sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#060a19"/><stop offset=".5" stop-color="#0c1530"/><stop offset="1" stop-color="#121e40"/></linearGradient>`,
-    `<radialGradient id="${id}mid" cx=".5" cy=".46" r=".55"><stop offset="0" stop-color="#31447c" stop-opacity=".42"/><stop offset="1" stop-color="#31447c" stop-opacity="0"/></radialGradient>`,
-    `<radialGradient id="${id}vig" cx=".5" cy=".5" r=".75"><stop offset=".6" stop-color="#02040c" stop-opacity="0"/><stop offset="1" stop-color="#02040c" stop-opacity=".62"/></radialGradient>`,
-    `<radialGradient id="${id}halo"><stop offset="0" stop-color="#ffe3a3" stop-opacity=".55"/><stop offset=".5" stop-color="#f0c877" stop-opacity=".14"/><stop offset="1" stop-color="#f0c877" stop-opacity="0"/></radialGradient>`,
-    `<radialGradient id="${id}gold" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#fff6d6"/><stop offset=".42" stop-color="#e2bd6e"/><stop offset="1" stop-color="#8f6a25"/></radialGradient>`,
-    `<radialGradient id="${id}champ" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#efe3c8"/><stop offset="1" stop-color="#a8956c"/></radialGradient>`,
-    `<radialGradient id="${id}wine" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#e58a93"/><stop offset=".4" stop-color="#9c2536"/><stop offset="1" stop-color="#4a0e19"/></radialGradient>`,
-    `<linearGradient id="${id}star" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3cd"/><stop offset=".55" stop-color="#e2bd6e"/><stop offset="1" stop-color="#b08a3a"/></linearGradient>`,
-    `<radialGradient id="${id}spot"><stop offset="0" stop-color="#ffdf9e" stop-opacity=".36"/><stop offset=".45" stop-color="#f0c877" stop-opacity=".14"/><stop offset="1" stop-color="#f0c877" stop-opacity="0"/></radialGradient>`,
-    `<radialGradient id="${id}floor"><stop offset="0" stop-color="#ffe3a3" stop-opacity=".5"/><stop offset="1" stop-color="#ffe3a3" stop-opacity="0"/></radialGradient>`,
-    `<linearGradient id="${id}line" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d9b56a" stop-opacity="0"/><stop offset=".2" stop-color="#d9b56a"/><stop offset=".8" stop-color="#d9b56a"/><stop offset="1" stop-color="#d9b56a" stop-opacity="0"/></linearGradient>`,
+    `<linearGradient id="${id}sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a1129"/><stop offset=".55" stop-color="#152349"/><stop offset="1" stop-color="#22366b"/></linearGradient>`,
+    `<radialGradient id="${id}warm" cx=".5" cy=".42" r=".5"><stop offset="0" stop-color="#ffd27a" stop-opacity=".2"/><stop offset=".6" stop-color="#ffd27a" stop-opacity=".05"/><stop offset="1" stop-color="#ffd27a" stop-opacity="0"/></radialGradient>`,
+    `<radialGradient id="${id}vig" cx=".5" cy=".5" r=".72"><stop offset=".62" stop-color="#040816" stop-opacity="0"/><stop offset="1" stop-color="#040816" stop-opacity=".55"/></radialGradient>`,
+    `<radialGradient id="${id}bk"><stop offset="0" stop-color="#ffe2a0" stop-opacity=".5"/><stop offset=".7" stop-color="#ffd27a" stop-opacity=".16"/><stop offset="1" stop-color="#ffd27a" stop-opacity="0"/></radialGradient>`,
+    `<radialGradient id="${id}bk2"><stop offset="0" stop-color="#ffffff" stop-opacity=".32"/><stop offset=".7" stop-color="#cfe0ff" stop-opacity=".1"/><stop offset="1" stop-color="#cfe0ff" stop-opacity="0"/></radialGradient>`,
+    ...bulbs.map((c, i) => `<radialGradient id="${id}g${i}"><stop offset="0" stop-color="${c}" stop-opacity=".75"/><stop offset=".45" stop-color="${c}" stop-opacity=".22"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`),
   ];
-  const out = [`<rect width="${wU}" height="${hU}" fill="url(#${id}sky)"/>`, `<rect width="${wU}" height="${hU}" fill="url(#${id}mid)"/>`];
-  // 보케(가장자리 쪽에 크게, 옅게)
+  const out = [
+    `<rect width="${wU}" height="${hU}" fill="url(#${id}sky)"/>`,
+    `<rect width="${wU}" height="${hU}" fill="url(#${id}warm)"/>`,
+  ];
+  // 보케(멀리 번진 불빛)
+  for (let i = 0; i < Math.round(area * 9); i++) {
+    const r = 1.6 + rnd() * 4.2;
+    out.push(`<circle cx="${r1(rnd() * wU)}" cy="${r1(rnd() * (hU - ground))}" r="${r1(r)}" fill="url(#${id}${rnd() < 0.7 ? "bk" : "bk2"})" opacity="${r1(0.35 + rnd() * 0.5)}"/>`);
+  }
+  // 눈: 작은 점 + 사이트 배경과 같은 십자 반짝임
+  for (let i = 0; i < Math.round(area * 70); i++) {
+    const r = 0.14 + rnd() * 0.34;
+    out.push(`<circle cx="${r1(rnd() * wU)}" cy="${r1(rnd() * (hU - ground * 0.6))}" r="${r1(r)}" fill="#fff" opacity="${r1(0.35 + rnd() * 0.6)}"/>`);
+  }
+  for (let i = 0; i < Math.round(area * 14); i++) {
+    const x = r1(rnd() * wU), y = r1(rnd() * (hU - ground)), s = r1(0.5 + rnd() * 0.7), t = r1(s * 0.32);
+    out.push(`<path d="M${x - s},${y - t / 2}h${2 * s}v${t}h${-2 * s}z M${x - t / 2},${y - s}h${t}v${2 * s}h${-t}z" fill="#fff" opacity="${r1(0.3 + rnd() * 0.45)}"/>`);
+  }
+  // 금빛 네 갈래 별
   for (let i = 0; i < Math.round(area * 5); i++) {
-    const edge = rnd() < 0.5 ? rnd() * 0.24 : 1 - rnd() * 0.24;
-    const bx = edge * wU, by = rnd() * hU, br = 2 + rnd() * 5, bo = 0.25 + rnd() * 0.4;
-    if (!quiet(bx, by, br)) out.push(`<circle cx="${r2(bx)}" cy="${r2(by)}" r="${r2(br)}" fill="url(#${id}halo)" opacity="${r2(bo)}"/>`);
-  }
-  // 금빛 가루: 위쪽일수록 많다
-  for (let i = 0; i < Math.round(area * 150); i++) {
-    const y = Math.pow(rnd(), 1.7) * hU, r = 0.07 + rnd() * rnd() * 0.3;
-    out.push(`<circle cx="${r2(rnd() * wU)}" cy="${r2(y)}" r="${r2(r)}" fill="${rnd() < 0.75 ? "#f3dca2" : "#ffffff"}" opacity="${r2(0.25 + rnd() * 0.65)}"/>`);
-  }
-  // 네 갈래 반짝임
-  for (let i = 0; i < Math.round(area * 4.5); i++) {
-    const x = r2(rnd() * wU), y = r2(rnd() * hU * 0.9), s = r2(0.7 + rnd() * 1.5);
-    if (!quiet(x, y, s)) out.push(`<path d="M${x},${y - s}Q${x},${y} ${x + s},${y}Q${x},${y} ${x},${y + s}Q${x},${y} ${x - s},${y}Q${x},${y} ${x},${y - s}z" fill="#f6e3b0" opacity="${r2(0.4 + rnd() * 0.5)}"/>`);
+    const x = r1(rnd() * wU), y = r1(lightsH + rnd() * (hU - ground - lightsH - 6)), s = r1(0.9 + rnd() * 1.4);
+    out.push(`<path d="M${x},${y - s}Q${x},${y} ${x + s},${y}Q${x},${y} ${x},${y + s}Q${x},${y} ${x - s},${y}Q${x},${y} ${x},${y - s}z" fill="#ffe6a3" opacity="${r1(0.45 + rnd() * 0.45)}"/>`);
   }
   out.push(`<rect width="${wU}" height="${hU}" fill="url(#${id}vig)"/>`);
-  if (stage) {
-    out.push(`<ellipse cx="${stage.cx}" cy="${r2(stage.y - stage.rx * 0.5)}" rx="${r2(stage.rx * 1.25)}" ry="${r2(stage.rx * 1.05)}" fill="url(#${id}spot)"/>`,
-      `<ellipse cx="${stage.cx}" cy="${stage.y}" rx="${stage.rx}" ry="${r2(stage.rx * 0.07)}" fill="url(#${id}floor)"/>`,
-      `<rect x="${r2(stage.cx - stage.rx)}" y="${r2(stage.y - 0.06)}" width="${r2(stage.rx * 2)}" height="${r2(frameW * 0.9)}" fill="url(#${id}line)"/>`);
-  }
-  if (tree) out.push(lightTree(id, rnd, tree.cx, tree.top, tree.h, tree.rad));
-  // 솔가지(위쪽 두 모서리) — 테두리 뒤에서 뻗어 나온다
-  if (pine > 0) {
-    for (const [ox, dir] of [[off, 1], [wU - off, -1]]) {
-      for (const [ang, len] of [[8, 30], [24, 34], [42, 27], [62, 21], [80, 15]]) {
-        out.push(pineBranch(rnd, ox - dir * 2, off - 2, dir > 0 ? ang : 180 - ang, len * pine * (0.9 + rnd() * 0.2), pine));
-      }
+  // 눈 언덕(뒤·앞 두 겹)
+  const gy = hU - ground;
+  out.push(`<path d="M0,${hU}V${r1(gy + 2)}Q${r1(wU * 0.2)},${r1(gy - 3.5)} ${r1(wU * 0.42)},${r1(gy + 1.5)}T${r1(wU * 0.8)},${r1(gy + 0.5)}T${wU},${r1(gy + 2.5)}V${hU}z" fill="#c9d8f5"/>`);
+  out.push(`<path d="M0,${hU}V${r1(gy + 5)}Q${r1(wU * 0.28)},${r1(gy + 0.5)} ${r1(wU * 0.55)},${r1(gy + 4.2)}T${wU},${r1(gy + 3)}V${hU}z" fill="#f7faff"/>`);
+  // 전구 줄: 늘어진 줄마다 전구 다섯 개
+  const n = Math.max(2, Math.round(wU / swag)), sw = wU / n, y0 = 0.6;
+  const wires = [], lamps = [];
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const x0 = i * sw, cx = x0 + sw / 2, x1 = x0 + sw;
+    wires.push(`M${r1(x0)},${y0}Q${r1(cx)},${r1(y0 + lightsH * 2)} ${r1(x1)},${y0}`);
+    for (let j = 1; j <= 5; j++) {
+      const t = j / 6, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
+      const x = r1(a * x0 + b * cx + c * x1), y = r1(a * y0 + b * (y0 + lightsH * 2) + c * y0);
+      const ci = k++ % bulbs.length;
+      lamps.push(`<g transform="translate(${x},${y}) scale(${bulb})"><circle cy="1.9" r="4.2" fill="url(#${id}g${ci})"/><rect x="-.42" y="-.1" width=".84" height=".95" rx=".15" fill="#0a1022"/><ellipse cy="2.05" rx=".95" ry="1.4" fill="${bulbs[ci]}"/><ellipse cx="-.3" cy="1.6" rx=".22" ry=".42" fill="#fff" opacity=".75"/></g>`);
     }
   }
-  out.push(...hang.map((o) => ornament(id, o.x, o.len, o.kind, o.r)));
-  if (frameInset > 0) out.push(frame(off + frameInset, off + frameInset, wU - off - frameInset, hU - off - frameInset, notch, frameW));
+  out.push(`<path d="${wires.join("")}" fill="none" stroke="#0a1022" stroke-width="${r1(0.32 * bulb)}"/>`, ...lamps);
   return `<svg class="scene" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${wU} ${hU}" preserveAspectRatio="none"><defs>${defs.join("")}</defs>${out.join("")}</svg>`;
 }
 
-// 가운데 별이 있는 가는 금선
-const divider = (cls = "") => `<span class="divider ${cls}"><i></i><svg viewBox="-5 -5 10 10"><path d="M0,-5Q0,0 5,0Q0,0 0,5Q0,0 -5,0Q0,0 0,-5z" fill="currentColor"/></svg><i></i></span>`;
-const DIVIDER_CSS = `
-  .divider { display: flex; align-items: center; justify-content: center; gap: .5em; color: var(--gold); }
-  .divider i { display: block; width: 5em; height: .045em; min-height: .15mm; background: linear-gradient(90deg, transparent, currentColor); }
-  .divider i:last-child { transform: scaleX(-1); }
-  .divider svg { width: .8em; height: .8em; }
+// 캐릭터 네 명(LINEUP 순서·기울기·올림). translateY의 %는 여백을 더한 그림 키에 대한 값이라 캐릭터 키 기준으로 바꿔 적는다
+const castHtml = (art) => `<span class="cast">${LINEUP.order.map((n, i) =>
+  `<img class="leader" src="${art.leaders[n - 1]}" alt="" style="transform: translateY(${r1(-LINEUP.lift[i] / (1 + 2 * STICKER.pad))}%) rotate(${LINEUP.tilt[i]}deg)">`).join("")}</span>`;
+
+// 사이트 로그인 화면의 주인공 줄: 트리 · 캐릭터 네 명 · 선물. 크기는 CSS 변수 --ch(캐릭터 키)로 정한다
+const lineupHtml = (art) => `
+  <img class="tree" src="${art.tree}" alt="">
+  ${castHtml(art)}
+  <span class="gifts"><img class="gift-a" src="${art.giftRed}" alt=""><img class="gift-b" src="${art.giftGreen}" alt=""></span>`;
+
+// 글자 폭 어림(Galmuri11 굵게: 한글 1em, 영문·숫자 약 0.62em, 띄어쓰기 0.42em). 어림이 실제보다 2%쯤 좁을 때가 있어
+// (12/6 실측: "2026 Foundry 분석기술팀 S1 FA PJT" 어림 18.26em, 실제 18.58em) 4%를 더해 넘치지 않게 한다
+const emOf = (s) => 1.04 * [...s].reduce((n, c) => n + (/[가-힣]/.test(c) ? 1 : c === " " ? 0.42 : 0.62), 0);
+const l1Em = (s) => emOf(s) + 0.02 * [...s].length; // 제목 첫 줄은 자간 .02em(TITLE_CSS)까지
+// 둘째 줄을 가운데에 가장 가까운 띄어쓰기에서 나눈다(엽서용). 띄어쓰기가 없으면 그대로
+function splitMiddle(s) {
+  const sp = [...s.matchAll(/ /g)].map((m) => m.index);
+  if (!sp.length) return [s];
+  const at = sp.reduce((a, b) => (Math.abs(b - s.length / 2) < Math.abs(a - s.length / 2) ? b : a));
+  return [s.slice(0, at), s.slice(at + 1)];
+}
+
+// 캐릭터 그림(흰 테두리·여백 포함)의 크기. 바깥 여백을 빼서 자리는 캐릭터 크기만큼, 기울기는 발끝 가운데를 축으로
+const LEADER_CSS = `
+  .cast { display: flex; align-items: flex-end; flex: none; gap: var(--castgap, 1mm); }
+  .leader { height: calc(var(--ch) * ${r1(1 + 2 * STICKER.pad)}); margin: calc(var(--ch) * ${-STICKER.pad}); transform-origin: 50% ${r1((100 * (1 + STICKER.pad)) / (1 + 2 * STICKER.pad))}%; }
+`;
+
+// 제목 묶음(작은 머리글 · 제목 두 줄 · 금색 띠 · 빨간 리본)의 공통 모양. 크기는 --t(둘째 줄 글자 크기)에 비례
+const TITLE_CSS = `
+  .kicker { font-size: calc(var(--t) * .2); color: var(--goldl); letter-spacing: .28em; display: flex; align-items: center; gap: calc(var(--t) * .16); white-space: nowrap; }
+  .kicker::before, .kicker::after { content: ""; width: calc(var(--t) * .9); height: calc(var(--t) * .012); min-height: .2mm; background: linear-gradient(90deg, transparent, var(--gold)); }
+  .kicker::after { transform: scaleX(-1); }
+  /* 두 줄을 세로로 쌓는다(인라인으로 두면 작은 첫 줄도 큰 글자의 줄 높이를 차지한다) */
+  .title { position: relative; display: flex; flex-direction: column; align-items: center; font-size: var(--t); line-height: 1.08; font-weight: 700; color: var(--cream); white-space: nowrap; text-align: center; }
+  .title .l1, .title em { text-shadow: 0 .05em 0 #050a1c; }
+  .title .l1 { position: relative; font-size: var(--l1, .5em); letter-spacing: .02em; margin-bottom: .14em; }
+  .title .hat { position: absolute; left: -.5em; top: -.62em; width: 1.04em; transform: rotate(-22deg); }
+  .title em { display: block; font-style: normal; color: var(--gold); }
+  .pill { display: inline-block; font-size: calc(var(--t) * .29); font-weight: 700; color: var(--ink); background: linear-gradient(180deg, #ffe08a, #e8b83b); border: calc(var(--t) * .028) solid var(--ink);
+    border-radius: 999px; padding: calc(var(--t) * .07) calc(var(--t) * .34); white-space: nowrap; box-shadow: 0 calc(var(--t) * .04) 0 rgba(5, 10, 28, .55); }
+  .ribbon { display: inline-block; font-size: calc(var(--t) * .2); letter-spacing: .12em; color: #fff; background: var(--red); padding: calc(var(--t) * .055) calc(var(--t) * .5); white-space: nowrap;
+    border-top: calc(var(--t) * .024) solid var(--ink); border-bottom: calc(var(--t) * .024) solid var(--ink);
+    clip-path: polygon(0 0, 100% 0, calc(100% - var(--t) * .16) 50%, 100% 100%, 0 100%, calc(var(--t) * .16) 50%); }
 `;
 
 // ── 현수막 ──────────────────────────────────────────────────────────────────
 // 세로를 100u로 놓고 그린다. 가로가 짧으면 제목 글자를 가운데 자리에 맞게 줄인다
-export function bannerHtml({ w = 3000, h = 700, art, fonts = { css: "" }, ev = EVENT }) {
+export function bannerHtml({ w = 3000, h = 700, art, fontDir, ev = EVENT }) {
   const u = h / 100, wU = w / u;
-  const ch = 55, pad = 11; // 캐릭터 키, 양쪽 여백(u)
-  const charsW = 4 * ch * (160 / 576) + 3 * 1.4, treeR = 15, treeW = treeR * 2 + 14;
-  const center = wU - 2 * pad - charsW - treeW - 2 * 7;
-  const text = `${ev.title[0]} ${ev.title[1]}`;
-  const em = [...text].reduce((s, c) => s + (/[가-힣]/.test(c) ? 1.02 : c === " " ? 0.3 : 0.56), 0); // 글자 폭 어림(한글 1, 영문·숫자 0.56)
-  const t = Math.max(9, Math.min(24, center / em));
-  const stageCx = r2(wU - pad - charsW / 2), floorY = 85.5;
-  const hang = [
-    [0.105, 21, "gold", 2.5], [0.15, 33, "star", 2.3], [0.19, 15, "wine", 1.9], [0.232, 25, "champ", 2.2], [0.27, 12, "star", 1.6],
-    [0.73, 13, "champ", 1.7], [0.768, 26, "gold", 2.3], [0.81, 16, "star", 1.9], [0.85, 31, "wine", 2.4], [0.895, 20, "gold", 2.1],
-  ].map(([x, len, kind, r]) => ({ x: r2(x * wU), len, kind, r }));
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8">${fonts.css}
+  const ch = 60; // 캐릭터 키(u)
+  const castGap = 5; // 캐릭터 사이(기울여도 흰 테두리끼리 붙지 않게, 시안과 같은 키의 약 8%)
+  const L1 = 0.5; // 제목 첫 줄 크기(둘째 줄 대비, TITLE_CSS의 --l1 기본값과 같다)
+  const sideL = ch * 0.92 * (19 / 22) + 1.8 + ch * (0.3 + 0.24) * (14 / 12) + 0.8; // 트리 + 선물 두 개
+  const sideR = 4 * ch * (160 / 576) + 3 * castGap + 2; // 캐릭터 네 명 + 오른쪽 2u(흰 테두리·기울기도 가장자리 6.5u 밖에)
+  const center = wU - sideL - sideR - 2 * 7 - 2 * 5; // 양쪽 여백 7u, 사이 5u
+  // 제목 두 줄이 가운데 자리 폭에, 머리글·금색 띠·리본까지 세로(100 − 위 13 − 아래 7.5 − 8u)에 들어가는 가장 큰 크기.
+  // 세로 3.6t = 머리글 .27 + 제목 두 줄 1.69 + 금색 띠 .58 + 리본 .42 + 사이 .2×3(12/6 실측 3.56t)
+  const t = Math.max(9, Math.min(21, center / emOf(ev.title[1]), center / (l1Em(ev.title[0]) * L1), (100 - 13 - 7.5 - 8) / 3.6));
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8">${fontCss(fontDir)}
 <style>
   @page { size: ${w}mm ${h}mm; margin: 0; }
-  ${BASE_CSS}${DIVIDER_CSS}
+  ${BASE_CSS}
   html, body { width: ${w}mm; height: ${h}mm; }
   .wrap { zoom: var(--zoom, 1); }
-  .banner { --u: ${u}mm; --t: calc(var(--u) * ${r2(t)}); --ch: calc(var(--u) * ${ch}); position: relative; width: ${w}mm; height: ${h}mm; overflow: hidden; color: var(--ivory); }
+  .banner { --u: ${u}mm; --t: calc(var(--u) * ${r1(t)}); --ch: calc(var(--u) * ${ch}); --castgap: calc(var(--u) * ${castGap}); position: relative; width: ${w}mm; height: ${h}mm; overflow: hidden; color: #fff; }
   .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .chars { position: absolute; right: calc(var(--u) * ${pad}); bottom: calc(var(--u) * ${100 - floorY}); display: flex; align-items: flex-end; gap: calc(var(--u) * 1.4); }
-  .chars img { height: var(--ch); }
-  .center { position: absolute; left: calc(var(--u) * ${r2(pad + treeW + 7)}); right: calc(var(--u) * ${r2(pad + charsW + 7)}); top: calc(var(--u) * 7); bottom: calc(var(--u) * 7);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-  .overline { font-family: var(--display); font-weight: 600; font-size: calc(var(--t) * .215); letter-spacing: .42em; margin-right: -.42em; color: var(--goldl); white-space: nowrap; }
-  .title { margin-top: calc(var(--t) * .1); width: 100%; font-family: var(--display); font-weight: 600; font-size: var(--t); line-height: 1.18; white-space: nowrap; letter-spacing: .02em; }
-  .title .ko { font-family: var(--serif); font-weight: 700; font-size: .9em; letter-spacing: .06em; }
-  .divider { font-size: calc(var(--t) * .2); margin: calc(var(--t) * .13) 0 calc(var(--t) * .2); }
-  .sub { font-family: var(--serif); font-weight: 500; font-size: calc(var(--t) * .3); letter-spacing: .2em; margin-right: -.2em; white-space: nowrap; }
-  .date { margin-top: calc(var(--t) * .2); font-family: var(--display); font-weight: 600; font-size: calc(var(--t) * .2); letter-spacing: .36em; margin-right: -.36em; color: var(--goldl); white-space: nowrap; }
-</style></head><body>${FOIL_DEFS}<div class="wrap"><div class="banner">
-  ${sceneSvg({ wU: r2(wU), hU: 100, seed: 23, frameInset: 4.2, notch: 2.4, frameW: 0.18, hang, pine: 1.25,
-    calm: [{ x0: r2(wU / 2 - em * t * 0.56), y0: 16, x1: r2(wU / 2 + em * t * 0.56), y1: 86 }, { x0: r2(stageCx - charsW / 2 - 2), y0: 24, x1: r2(stageCx + charsW / 2 + 2), y1: 90 }],
-    stage: { cx: stageCx, y: floorY, rx: r2(charsW * 0.62) }, tree: { cx: r2(pad + treeR + 3), top: 34, h: floorY - 34 - 0.4, rad: treeR } })}
-  <div class="center">
-    <p class="overline">${esc(ev.overline)}</p>
-    <h1 class="title">${foil(`${esc(ev.title[0])} <tspan class="ko">${esc(ev.title[1])}</tspan>`)}</h1>
-    ${divider()}
-    <p class="sub">${esc(ev.subtitle)}</p>
-    <p class="date">${esc([ev.date, ev.time, ev.place].filter(Boolean).join("  ·  "))}</p>
+  .row { position: absolute; left: calc(var(--u) * 7); right: calc(var(--u) * 7); top: 0; bottom: calc(var(--u) * 8); display: flex; align-items: flex-end; justify-content: space-between; gap: calc(var(--u) * 5); }
+  .side { display: flex; align-items: flex-end; flex: none; gap: calc(var(--u) * 1.2); }
+  .side.cast-side { margin-right: calc(var(--u) * 2); }
+  .tree { height: calc(var(--ch) * .92); }
+  .gifts { display: flex; align-items: flex-end; gap: calc(var(--u) * .8); margin-left: calc(var(--u) * .6); }
+  .gift-a { height: calc(var(--ch) * .3); } .gift-b { height: calc(var(--ch) * .24); }
+  .center { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--t) * .2); padding-top: calc(var(--u) * 13); padding-bottom: calc(var(--u) * 7.5); }
+  ${LEADER_CSS}
+  ${TITLE_CSS}
+</style></head><body><div class="wrap"><div class="banner">
+  ${sceneSvg({ wU: r1(wU), hU: 100, seed: 11, lightsH: 5.5, ground: 13, swag: 40, bulb: 1.15 })}
+  <div class="row">
+    <div class="side"><img class="tree" src="${art.tree}" alt=""><span class="gifts"><img class="gift-a" src="${art.giftRed}" alt=""><img class="gift-b" src="${art.giftGreen}" alt=""></span></div>
+    <div class="center">
+      <p class="kicker">${esc(ev.kicker)}</p>
+      <h1 class="title"><span class="l1"><img class="hat" src="${art.hat}" alt="">${esc(ev.title[0])}</span><em>${esc(ev.title[1])}</em></h1>
+      <p class="pill">${esc(ev.subtitle)}</p>
+      <p class="ribbon">${esc(ev.ribbon)}</p>
+    </div>
+    <div class="side cast-side">${castHtml(art)}</div>
   </div>
-  <div class="chars">${art.leaders.map((c) => `<img src="${c}" alt="">`).join("")}</div>
 </div></div></body></html>`;
 }
 
@@ -311,100 +256,107 @@ export const CARD = { w: 100, h: 148 };
 function cardCss(b) {
   const W = CARD.w + 2 * b, H = CARD.h + 2 * b;
   return `
-  ${BASE_CSS}${DIVIDER_CSS}
+  ${BASE_CSS}
   .card { position: relative; width: ${W}mm; height: ${H}mm; overflow: hidden; }
-  .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
   .safe { position: absolute; left: ${b}mm; top: ${b}mm; width: ${CARD.w}mm; height: ${CARD.h}mm; }
   /* 앞면 */
-  .front { color: var(--ivory); --t: 19.5mm; }
-  .front .head { position: absolute; left: 0; right: 0; top: 30.5mm; display: flex; flex-direction: column; align-items: center; text-align: center; }
-  .front .overline { font-family: var(--display); font-weight: 600; font-size: 7.4pt; letter-spacing: .44em; margin-right: -.44em; color: var(--goldl); }
-  .front .year { margin-top: 1.4mm; width: 100%; font-family: var(--display); font-weight: 500; font-size: 27pt; line-height: 1; letter-spacing: .14em; }
-  .front .year .ft { height: 1.02em; transform: translateX(.07em); }
-  .front .title { margin-top: .2mm; width: 100%; font-family: var(--serif); font-weight: 700; font-size: var(--t); line-height: 1.16; letter-spacing: .1em; white-space: nowrap; }
-  .front .title .ft { height: 1.2em; transform: translateX(.05em); }
-  .front .divider { font-size: 9pt; margin: 2mm 0 2.6mm; }
-  .front .sub { font-family: var(--serif); font-weight: 500; font-size: 10pt; letter-spacing: .16em; margin-right: -.16em; white-space: nowrap; }
-  .front .date { margin-top: 2.2mm; font-family: var(--display); font-weight: 600; font-size: 8pt; letter-spacing: .34em; margin-right: -.34em; color: var(--goldl); white-space: nowrap; }
-  .front .chars { position: absolute; left: 0; right: 0; bottom: 19mm; display: flex; align-items: flex-end; justify-content: center; gap: 1mm; }
-  .front .chars img { height: 37mm; }
-  .front .greet { position: absolute; left: 0; right: 0; bottom: 10.6mm; text-align: center; font-family: var(--display); font-style: italic; font-weight: 500; font-size: 10pt; letter-spacing: .06em; color: var(--goldl); }
+  .front { color: #fff; --t: 15mm; --l1: 4.4mm; --ch: 39mm; --castgap: 3.1mm; }
+  .front .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .front .head { position: absolute; left: 0; right: 0; top: 22mm; display: flex; flex-direction: column; align-items: center; gap: 2.8mm; text-align: center; }
+  .front .kicker { font-size: 6.6pt; } .front .kicker::before, .front .kicker::after { width: 9mm; }
+  .front .title { line-height: 1.04; }
+  .front .title .l1 { margin-bottom: 1.6mm; }
+  .front .title .hat { left: -.74em; top: -.86em; width: 1.34em; }
+  .front .pill { font-size: 10.6pt; padding: 1.2mm 4.8mm; border-width: .45mm; margin-top: 1.6mm; }
+  .front .ribbon { font-size: 6.4pt; padding: .9mm 6mm; border-width: .35mm; }
+  .front .when { font-size: 8.6pt; color: var(--goldl); letter-spacing: .08em; }
+  .front .lineup { position: absolute; left: 0; right: 0; bottom: 7.5mm; display: flex; align-items: flex-end; justify-content: center; gap: .9mm; }
+  .front .tree { height: 29mm; margin-right: -2mm; }
+  .front .gifts { display: flex; align-items: flex-end; gap: .5mm; margin-left: -1mm; }
+  .front .gift-a { height: 8.2mm; } .front .gift-b { height: 6.4mm; }
+  ${LEADER_CSS}
+  ${TITLE_CSS}
   /* 뒷면 */
-  .back { background: #f8f3e6; color: var(--ink); }
-  .back .scene { position: absolute; inset: 0; }
-  .back .in { position: absolute; inset: 9.6mm 11mm 8.8mm; display: flex; flex-direction: column; }
-  .back .overline { text-align: center; font-family: var(--display); font-weight: 600; font-size: 7.2pt; letter-spacing: .44em; margin-right: -.44em; color: var(--goldd); }
-  .back h2 { margin-top: .8mm; text-align: center; font-family: var(--serif); font-weight: 700; font-size: 14pt; letter-spacing: .14em; margin-right: -.14em; }
-  .back .divider { font-size: 8pt; margin: 1.8mm 0 2.6mm; color: var(--goldd); }
-  ol.program { list-style: none; display: grid; gap: 1.5mm; }
-  ol.program li { display: grid; grid-template-columns: 8mm 1fr; align-items: baseline; }
-  ol.program .no { font-family: var(--display); font-style: italic; font-weight: 600; font-size: 12pt; color: var(--goldd); }
-  ol.program b { font-family: var(--serif); font-weight: 600; font-size: 9.6pt; letter-spacing: .02em; }
-  ol.program b .tm { font-family: var(--display); font-weight: 700; color: var(--wine); margin-right: 1.4mm; }
-  ol.program .d { display: block; margin-top: .3mm; font-size: 6.8pt; font-weight: 400; color: #6a6f7d; letter-spacing: .01em; }
-  .phone { margin-top: 2.6mm; display: flex; gap: 2.4mm; align-items: center; font-size: 6.6pt; line-height: 1.55; color: #5a5f6e; border-top: .2mm solid #d8c9a0; border-bottom: .2mm solid #d8c9a0; padding: 1.8mm .5mm; }
+  .back { background: var(--paper); color: var(--ink); }
+  .back .frame { position: absolute; inset: 3.6mm; border: .25mm solid #c9a13a; border-radius: 1.6mm; }
+  .back .in { position: absolute; inset: 7mm 8mm 6.4mm; display: flex; flex-direction: column; }
+  .back .top { text-align: center; }
+  .back .top .logo { display: inline-flex; align-items: center; gap: 1.2mm; font-size: 6.6pt; letter-spacing: .22em; color: #9a7a22; }
+  .back .top .logo img { height: 3.2mm; }
+  .back h2 { margin-top: 1mm; font-size: 13pt; letter-spacing: .06em; }
+  .back h2 em { font-style: normal; color: var(--red); }
+  .rule { display: flex; align-items: center; gap: 1.6mm; margin: 1.5mm 0 2.2mm; }
+  .rule::before, .rule::after { content: ""; flex: 1; height: .25mm; background: #c9a13a; }
+  .rule img { height: 2.3mm; }
+  ol.program { list-style: none; display: grid; gap: 1.6mm; }
+  ol.program li { display: grid; grid-template-columns: 5.4mm 1fr; gap: 2.2mm; align-items: center; }
+  ol.program .no { width: 5.4mm; height: 5.4mm; border-radius: 50%; background: var(--night); color: var(--goldl); display: flex; align-items: center; justify-content: center; font-size: 7pt; font-weight: 700; }
+  ol.program b { font-size: 9pt; } ol.program b .tm { color: var(--red); margin-right: 1.2mm; }
+  ol.program .d { display: block; font-size: 6.6pt; color: #5a5f6c; line-height: 1.4; }
+  .phone { margin-top: 2.2mm; display: flex; gap: 2.2mm; align-items: center; font-size: 6.6pt; line-height: 1.5; color: #4a4f5c; background: #f1ecdc; border-radius: 1.4mm; padding: 1.6mm 2.2mm; }
   .phone img.qr { width: 13mm; height: 13mm; flex: none; image-rendering: pixelated; background: #fff; padding: .5mm; }
   .phone .url { display: block; color: #274a75; word-break: break-all; }
-  .note { margin-top: auto; padding-top: 3.2mm; }
-  .note .nt { margin-top: .8mm; text-align: center; font-size: 6.6pt; color: #6a6f7d; }
-  .note .to { margin-top: 3.4mm; font-family: var(--serif); font-weight: 600; font-size: 9.4pt; display: flex; align-items: flex-end; gap: 1.4mm; }
-  .note .to i, .note .from i { display: inline-block; width: 26mm; border-bottom: .25mm solid var(--ink); height: 4mm; }
-  .note .lines { display: grid; gap: 5.8mm; margin: 6mm 0 0; }
-  .note .lines i { display: block; border-bottom: .2mm solid #cdbf9c; }
-  .note .from { margin-top: 2.6mm; font-family: var(--serif); font-weight: 600; font-size: 8.6pt; display: flex; justify-content: flex-end; align-items: flex-end; gap: 1.4mm; }
-  .back .greet { margin-top: 2.6mm; text-align: center; font-family: var(--display); font-style: italic; font-weight: 500; font-size: 8.6pt; letter-spacing: .05em; color: var(--goldd); }
+  .note { margin-top: auto; }
+  .note .nt { font-size: 7pt; color: #9a7a22; text-align: center; }
+  .note .to { margin-top: 2.2mm; font-size: 9pt; font-weight: 700; display: flex; align-items: flex-end; gap: 1.2mm; }
+  .note .to i, .note .from i { display: inline-block; width: 26mm; border-bottom: .3mm solid var(--ink); height: 4mm; }
+  .note .lines { display: grid; gap: 6mm; margin: 6mm 0 0; }
+  .note .lines i { display: block; border-bottom: .25mm dashed #9a8f73; }
+  .note .from { margin-top: 2.4mm; font-size: 8.4pt; display: flex; justify-content: flex-end; align-items: flex-end; gap: 1.2mm; }
+  .back .foot { margin-top: 2mm; display: flex; align-items: flex-end; justify-content: center; gap: 2mm; font-size: 5.6pt; letter-spacing: .14em; color: #9a7a22; }
+  .back .foot img { height: 4.2mm; }
   `;
 }
 
 function cardFront({ art, ev, b }) {
-  const W = CARD.w + 2 * b, H = CARD.h + 2 * b;
-  const hang = [[17, 16, "gold", 1.7], [28, 23.5, "star", 1.7], [39.5, 11.5, "wine", 1.35], [50, 17.5, "champ", 1.6], [60.5, 10.5, "star", 1.2], [72, 22.5, "gold", 1.55], [83, 15, "wine", 1.6]]
-    .map(([x, len, kind, r]) => ({ x: x + b, len: len + b, kind, r }));
-  return `<section class="card front">
-  ${sceneSvg({ wU: W, hU: H, seed: 31, off: b, frameInset: 4, notch: 1.8, frameW: 0.14, hang, pine: 0.66, stage: { cx: W / 2, y: H - b - 19, rx: 32 },
-    calm: [{ x0: b + 12, y0: b + 28, x1: W - b - 12, y1: b + 90 }, { x0: b + 24, y0: b + 90, x1: W - b - 24, y1: H - b - 6 }] })}
+  const when = [ev.date, ev.time, ev.place].filter(Boolean).join(" · ");
+  // 제목 크기: 첫 줄은 한 줄로 80mm 안에(산타 모자가 왼쪽으로 3mm쯤 나온다), 둘째 줄은 띄어쓰기에서 나눠 긴 쪽이 80mm 안에(카드 폭 100mm)
+  const big = splitMiddle(ev.title[1]);
+  const t = Math.min(15, 80 / Math.max(...big.map(emOf))), l1 = Math.min(6, 80 / l1Em(ev.title[0]));
+  return `<section class="card front" style="--t: ${r1(t)}mm; --l1: ${r1(l1)}mm">
+  ${sceneSvg({ wU: CARD.w + 2 * b, hU: CARD.h + 2 * b, seed: 5, lightsH: 3.2, ground: 13 + b, swag: 26, bulb: 0.72 })}
   <div class="safe">
     <div class="head">
-      <p class="overline">${esc(ev.overline.split("·")[0].trim())}</p>
-      <p class="year">${foil(esc(ev.title[0].split(" ")[0]))}</p>
-      <h1 class="title">${foil(esc(ev.title[1]))}</h1>
-      ${divider()}
-      <p class="sub">${esc(ev.subtitle)}</p>
-      <p class="date">${esc([ev.date, ev.time, ev.place].filter(Boolean).join("  ·  "))}</p>
+      <p class="kicker">${esc(ev.kicker)}</p>
+      <h1 class="title"><span class="l1"><img class="hat" src="${art.hat}" alt="">${esc(ev.title[0])}</span><em>${big.map(esc).join("<br>")}</em></h1>
+      <p class="pill">${esc(ev.subtitle)}</p>
+      <p class="ribbon">${esc(ev.ribbon)}</p>
+      ${ev.time || ev.place ? `<p class="when">${esc(when)}</p>` : ""}
     </div>
-    <div class="chars">${art.leaders.map((c) => `<img src="${c}" alt="">`).join("")}</div>
-    <p class="greet">${esc(ev.greeting)}</p>
+    <div class="lineup">${lineupHtml(art)}</div>
   </div>
 </section>`;
 }
 
-function cardBack({ ev, qr, url, b }) {
-  const W = CARD.w + 2 * b, H = CARD.h + 2 * b;
-  return `<section class="card back">
-  <svg class="scene" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}">${frame(b + 4, b + 4, W - b - 4, H - b - 4, 1.8, 0.14, "#b8924a")}</svg>
-  <div class="safe"><div class="in">
-      <p class="overline">PROGRAM</p>
-      <h2>오늘의 순서</h2>
-      ${divider()}
+function cardBack({ art, ev, qr, url }) {
+  return `<section class="card back"><div class="safe">
+    <div class="frame"></div>
+    <div class="in">
+      <div class="top">
+        <p class="logo"><img src="${art.hat}" alt="">S1FA MANITO</p>
+        <h2>오늘의 <em>순서</em></h2>
+      </div>
+      <div class="rule"><img src="${art.holly}" alt=""></div>
       <ol class="program">${ev.program.map((p, i) => `
-        <li><span class="no">${String(i + 1).padStart(2, "0")}</span><span><b>${p.time ? `<span class="tm">${esc(p.time)}</span>` : ""}${esc(p.title)}</b><span class="d">${esc(p.desc)}</span></span></li>`).join("")}
+        <li><span class="no">${i + 1}</span><span><b>${p.time ? `<span class="tm">${esc(p.time)}</span>` : ""}${esc(p.title)}</b><span class="d">${esc(p.desc)}</span></span></li>`).join("")}
       </ol>
       ${ev.phone || url ? `<div class="phone">${qr ? `<img class="qr" src="${qr}" alt="">` : ""}<p>${esc(ev.phone)}${url ? `<span class="url">${esc(url)}</span>` : ""}</p></div>` : ""}
       <div class="note">
-        <p class="overline">${esc(ev.noteOverline)}</p>
+        <div class="rule"><img src="${art.bow}" alt=""></div>
         <p class="nt">${esc(ev.noteTitle)}</p>
         <p class="to">To. 나의 마니또 <i></i> 님</p>
         <div class="lines"><i></i><i></i><i></i></div>
         <p class="from">From. <i></i></p>
       </div>
-      <p class="greet">${esc(ev.greeting)}</p>
-  </div></div></section>`;
+      <p class="foot"><img src="${art.giftRed}" alt="">${esc(ev.ribbon)}<img src="${art.giftGreen}" alt=""></p>
+    </div>
+  </div></section>`;
 }
 
 // layout: "card"(재단 크기 2쪽) | "bleed"(사방 여백을 더한 작업 크기 2쪽) | "a4"(A4에 4장씩 2쪽)
-export function postcardHtml({ art, fonts = { css: "" }, ev = EVENT, qr = null, url = "", layout = "card", bleed = 2 }) {
+export function postcardHtml({ art, fontDir, ev = EVENT, qr = null, url = "", layout = "card", bleed = 2 }) {
   const b = layout === "bleed" ? bleed : 0;
-  const pages = [cardFront({ art, ev, b }), cardBack({ ev, qr, url, b })];
+  const pages = [cardFront({ art, ev, b }), cardBack({ art, ev, qr, url })];
   let body, pageCss;
   if (layout === "a4") {
     const k = 0.97; // 프린터가 못 찍는 가장자리(약 4mm) 안으로
@@ -418,22 +370,53 @@ export function postcardHtml({ art, fonts = { css: "" }, ev = EVENT, qr = null, 
     body = pages.join("");
     pageCss = `@page { size: ${CARD.w + 2 * b}mm ${CARD.h + 2 * b}mm; margin: 0; } .card { break-after: page; } .card:last-child { break-after: auto; }`;
   }
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8">${fonts.css}<style>${cardCss(b)}${pageCss}</style></head><body>${FOIL_DEFS}${body}</body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8">${fontCss(fontDir)}<style>${cardCss(b)}${pageCss}</style></head><body>${body}</body></html>`;
 }
 
-// ── 캐릭터 그림을 크게 다시 그리기(인쇄해도 뭉개지지 않게) ─────────────────────
+// ── 픽셀 그림을 크게 다시 그리기(인쇄해도 픽셀이 뭉개지지 않게) ─────────────────
 async function pixelArt(browser) {
   const page = await browser.newPage();
   const draw = async (file, scale) => {
-    const uri = dataUri(file, "image/png");
+    const uri = dataUri(file, file.endsWith(".svg") ? "image/svg+xml" : "image/png");
     await page.setContent(`<html><body style="margin:0;background:transparent"><img id="i" src="${uri}" style="image-rendering:pixelated;display:block"></body></html>`);
     await page.waitForFunction(() => document.getElementById("i").complete);
     await page.evaluate((k) => { const i = document.getElementById("i"); i.style.width = `${i.naturalWidth * k}px`; i.style.height = `${i.naturalHeight * k}px`; }, scale);
     const buf = await page.locator("#i").screenshot({ omitBackground: true });
     return `data:image/png;base64,${buf.toString("base64")}`;
   };
-  const art = { leaders: [] };
-  for (const n of [1, 2, 3, 4]) art.leaders.push(await draw(path.join(ROOT, "src/assets/xmas", `leader${n}.png`), 5));
+  // 캐릭터: 흰 스티커 테두리(부풀린 뒤 모서리를 둥글게)와 옅은 그림자를 그려 넣고, 둘레에 STICKER.pad만큼 투명한 여백을 둔다.
+  // 그림자는 시안과 같은 값(캐릭터 키의 1/35만큼 아래, 흐림 1/70, 짙은 남색 50%)
+  const sticker = async (file, scale) => {
+    await page.setContent(`<html><body style="margin:0;background:transparent"><div id="w" style="display:inline-block"><img id="i" src="${dataUri(file, "image/png")}" style="image-rendering:pixelated;display:block"></div></body></html>`);
+    await page.waitForFunction(() => document.getElementById("i").complete);
+    await page.evaluate(({ k, line, pad }) => {
+      const i = document.getElementById("i");
+      const W = i.naturalWidth * k, H = i.naturalHeight * k, R = H * line, P = Math.round(H * pad);
+      document.body.insertAdjacentHTML("afterbegin", `<svg width="0" height="0" style="position:absolute"><filter id="st" x="-40%" y="-15%" width="180%" height="135%" color-interpolation-filters="sRGB">
+        <feMorphology in="SourceAlpha" operator="dilate" radius="${R}" result="d"/>
+        <feGaussianBlur in="d" stdDeviation="${R / 4}" result="db"/>
+        <feComponentTransfer in="db" result="m"><feFuncA type="linear" slope="12" intercept="-5.5"/></feComponentTransfer>
+        <feFlood flood-color="#ffffff" result="wf"/><feComposite in="wf" in2="m" operator="in" result="white"/>
+        <feGaussianBlur in="m" stdDeviation="${R * 0.86}" result="sb"/><feOffset in="sb" dy="${R * 1.71}" result="so"/>
+        <feFlood flood-color="#000828" flood-opacity=".5" result="sf"/><feComposite in="sf" in2="so" operator="in" result="shadow"/>
+        <feMerge><feMergeNode in="shadow"/><feMergeNode in="white"/><feMergeNode in="SourceGraphic"/></feMerge></filter></svg>`);
+      Object.assign(i.style, { width: `${W}px`, height: `${H}px`, filter: "url(#st)" });
+      document.getElementById("w").style.padding = `${P}px`;
+    }, { k: scale, line: STICKER.line, pad: STICKER.pad });
+    const buf = await page.locator("#w").screenshot({ omitBackground: true });
+    return `data:image/png;base64,${buf.toString("base64")}`;
+  };
+  const x = (n) => path.join(ROOT, "src/assets/xmas", n);
+  const art = {
+    tree: await draw(x("tree.svg"), 40),
+    giftRed: await draw(x("gift-red.svg"), 40),
+    giftGreen: await draw(x("gift-green.svg"), 40),
+    holly: await draw(x("holly.svg"), 30),
+    hat: await draw(x("hat.svg"), 30),
+    bow: await draw(x("bow.svg"), 30),
+    leaders: [],
+  };
+  for (const n of [1, 2, 3, 4]) art.leaders.push(await sticker(x(`leader${n}.png`), 5)); // 번호 순서(놓는 순서는 LINEUP)
   await page.close();
   return art;
 }
@@ -452,30 +435,32 @@ async function qrFor(url) {
 async function main() {
   const o = args(process.argv.slice(2));
   if (!o.out) {
-    console.error("쓰는 법: node tools/print/print.mjs --out <폴더> [--banner 3000x700] [--url <사이트 주소>] [--bleed 2] [--font-dir <node_modules 폴더>]");
+    console.error("쓰는 법: node tools/print/print.mjs --out <폴더> [--font-dir <글꼴 폴더>] [--banner 3000x700] [--url <사이트 주소>] [--bleed 2]");
     process.exit(1);
   }
   const [w, h] = String(o.banner).split("x").map(Number);
   if (!(w > 0 && h > 0)) throw new Error("--banner는 가로x세로(mm)로 적어 주세요. 예: 3000x700");
   fs.mkdirSync(o.out, { recursive: true });
-  const fonts = fontCss(o.fontDir);
-  if (!fonts.local) console.warn("  글꼴 패키지가 없어 웹 글꼴(Google Fonts·jsDelivr)을 불러와요. 인터넷이 막힌 곳이면 먼저: npm i --no-save @fontsource/noto-serif-kr @fontsource/cormorant-garamond pretendard");
   const { chromium } = createRequire(import.meta.url)("playwright");
   const browser = await chromium.launch();
   try {
     const art = await pixelArt(browser);
     const page = await browser.newPage();
-    const ready = async () => {
-      await page.evaluate(() => document.fonts.ready);
-      // 세리프 글꼴이 안 불려 왔으면(인터넷 막힘) 기본 글꼴로 찍히니 알린다
-      const ok = await page.evaluate(() => document.fonts.check('700 20px "Noto Serif KR"', "송년회") && document.fonts.check('600 20px "Cormorant Garamond"', "S1FA"));
-      if (!ok) console.warn("  주의: 세리프 글꼴을 불러오지 못했어요(기본 글꼴로 찍혀요). 글꼴 패키지를 설치해 주세요.");
-    };
     // 현수막: 실제 크기 PDF + 그림 파일(실제 크기 약 96dpi, 가로 12000px까지) + 줄인 미리 보기
     const bHtml = path.join(o.out, "banner.html");
-    fs.writeFileSync(bHtml, bannerHtml({ w, h, art, fonts }));
+    fs.writeFileSync(bHtml, bannerHtml({ w, h, art, fontDir: o.fontDir }));
     await page.goto(pathToFileURL(bHtml).href);
-    await ready();
+    await page.evaluate(() => document.fonts.ready);
+    // 제목이 가운데 자리를 넘치면 알려 준다(글자 폭은 어림으로 정해서)
+    const bOver = await page.evaluate(() => {
+      const c = document.querySelector(".center"), r = c.getBoundingClientRect(), cs = getComputedStyle(c);
+      const wide = [...c.querySelectorAll(".kicker, .title .l1, .title em, .pill, .ribbon")].some((e) => { const b = e.getBoundingClientRect(); return b.left < r.left - 1 || b.right > r.right + 1; });
+      // 위 여백(전구 줄 자리)이나 아래 여백(눈 언덕)으로 들어갔는지
+      const top = c.firstElementChild.getBoundingClientRect().top, bottom = c.lastElementChild.getBoundingClientRect().bottom;
+      return { wide, tall: Math.max(r.top + parseFloat(cs.paddingTop) - top, bottom - (r.bottom - parseFloat(cs.paddingBottom))) };
+    });
+    if (bOver.wide) console.warn("  주의: 현수막 제목이 가운데 자리보다 넓어요(캐릭터·트리와 겹칠 수 있어요). 글을 줄여 주세요.");
+    if (bOver.tall > 1) console.warn(`  주의: 현수막 가운데 글이 세로로 넘쳐 전구 줄이나 눈 언덕에 닿아요(${Math.round(bOver.tall)}px).`);
     const bPdf = path.join(o.out, `banner-${w}x${h}.pdf`);
     await page.pdf({ path: bPdf, width: `${w}mm`, height: `${h}mm`, printBackground: true, pageRanges: "1" });
     const fullPx = w * 96 / 25.4;
@@ -490,7 +475,7 @@ async function main() {
     for (const layout of Object.keys(files)) {
       if (layout === "bleed" && !(o.bleed > 0)) continue;
       const file = path.join(o.out, `postcard-${layout}.html`);
-      fs.writeFileSync(file, postcardHtml({ art, fonts, qr, url: o.url || "", layout, bleed: o.bleed }));
+      fs.writeFileSync(file, postcardHtml({ art, fontDir: o.fontDir, qr, url: o.url || "", layout, bleed: o.bleed }));
       await page.goto(pathToFileURL(file).href);
       await page.evaluate(() => document.fonts.ready);
       await page.pdf({ path: path.join(o.out, files[layout]), preferCSSPageSize: true, printBackground: true });
@@ -505,11 +490,15 @@ async function main() {
     // 글이 칸을 넘치면 알려 준다
     const over = await p2.evaluate(() => {
       const box = document.querySelector(".back .in");
-      const head = document.querySelector(".front .head").getBoundingClientRect(), line = document.querySelector(".front .chars").getBoundingClientRect();
-      return { back: box.scrollHeight - box.clientHeight, front: head.bottom - line.top };
+      const head = document.querySelector(".front .head").getBoundingClientRect(), line = document.querySelector(".front .lineup").getBoundingClientRect();
+      const safe = document.querySelector(".front .safe").getBoundingClientRect(), mm = 96 / 25.4;
+      const out = (sel, m) => [...document.querySelectorAll(sel)].some((e) => { const b = e.getBoundingClientRect(); return b.left < safe.left + m * mm || b.right > safe.right - m * mm; });
+      return { back: box.scrollHeight - box.clientHeight, front: head.bottom - line.top, wide: out(".front .title .l1, .front .title em, .front .pill, .front .ribbon", 3), lineup: out(".front .lineup > *", 1.5) };
     });
     if (over.back > 1) console.warn(`  주의: 엽서 뒷면 글이 칸을 넘쳐요(${over.back}px). 순서나 글을 줄여 주세요.`);
     if (over.front > 0) console.warn(`  주의: 엽서 앞면 글이 캐릭터와 겹쳐요(${Math.round(over.front)}px). 글을 줄여 주세요.`);
+    if (over.wide) console.warn("  주의: 엽서 앞면 제목이 가장자리(3mm)에 너무 가까워요. 글을 줄여 주세요.");
+    if (over.lineup) console.warn("  주의: 엽서 앞면 캐릭터 줄이 가장자리(1.5mm)에 너무 가까워요.");
     console.log(`  현수막: ${bPdf} (${w}×${h}mm) + 같은 이름 .png\n  엽서: ${Object.values(files).map((f) => path.join(o.out, f)).join(", ")}\n  미리 보기: banner-preview.png, postcard-front.png, postcard-back.png`);
   } finally {
     await browser.close();
