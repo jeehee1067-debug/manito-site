@@ -8,6 +8,7 @@ export const TOP_TTL = 5 * 60 * 1000;
 export const feedCache = {
   list: { at: 0, count: 0, docs: [] }, // 최근 글(createdAt 내림차순)
   top: { at: 0, docs: [] }, // 공감 많은 글 후보(likes 내림차순)
+  weekTop: {}, // 주차별 공감 많은 글 { "1": [...], ... } (요약 문서의 weekTop)
   forceFull: false, // 다음에 열 때 요약 문서를 쓰지 않고 feed를 직접 읽는다
 };
 export function freshList(count, now = Date.now()) {
@@ -17,6 +18,7 @@ export function freshList(count, now = Date.now()) {
 export function forgetFeed() {
   feedCache.list = { at: 0, count: 0, docs: [] };
   feedCache.top = { at: 0, docs: [] };
+  feedCache.weekTop = {};
   feedCache.forceFull = true;
 }
 
@@ -36,9 +38,11 @@ export function overlayPosts(list = [], fresh = []) {
 // 요약 문서를 다시 쓸지 비교할 때 쓰는 글자(시각은 초로)
 const sec = (t) => (t && typeof t.seconds === "number" ? t.seconds : t ?? null);
 const postKey = (d) => [d.id, d.slot, d.review, Boolean(d.voided), Boolean(d.hidden), d.thanks || "", d.likes || 0, sec(d.createdAt), sec(d.editedAt)];
-export function digestKey(recent = [], top = []) {
-  return JSON.stringify([recent.map(postKey), top.map(postKey)]);
+export function digestKey(recent = [], top = [], weekTop = {}) {
+  return JSON.stringify([recent.map(postKey), top.map(postKey), Object.keys(weekTop).sort().map((w) => [w, (weekTop[w] || []).map(postKey)])]);
 }
+// 주차별 목록 모두에 같은 처리(patchPosts·overlayPosts 등)를 한다
+export const mapWeeks = (weekTop = {}, fn) => Object.fromEntries(Object.entries(weekTop || {}).map(([w, list]) => [w, fn(list || [])]));
 
 // 글 하나의 값을 고친다(운영자의 무효·가리기·답장 지우기를 요약 문서에도 바로 반영). patch의 값이 undefined면 그 칸을 지운다.
 export function patchPosts(list = [], id, patch = {}) {
