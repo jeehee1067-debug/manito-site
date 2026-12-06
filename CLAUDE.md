@@ -265,6 +265,7 @@ Firestore에 쓰는 값의 모양(필드 이름, 타입, 길이)을 바꾸면 **
 | `tools/restore/restore_backup.py` | 전체 백업 JSON으로 Firestore 되살리기(지우지 않음, 기본은 없어진 문서만) |
 | `tools/recap/` | 송년회에서 다같이 보는 3주 결산 영상(자동 재생 HTML·MP4, 이름 없음). 숫자 `compute.js` `computeRecap`, 화면·영상 `recap.mjs`. 사용법은 README "송년회 3주 결산 영상" |
 | `src/lib/recap.js`, `src/pages/MyRecap.jsx`, `src/pages/RevealPopup.jsx` | 송년회 결과 탭 "나의 3주 결산"(무대 장면에 맞춰 열리는 카드 다섯 장)과 공개 팝업(어느 탭에서나): 열리는 때 `recapStage`, 내 기록 숫자 `recapNumbers`, 추리 `guessRows`, 들켰을까 `caughtView`, 팝업 순서 `revealPopup` |
+| `tools/print/` | 송년회 현수막(실제 크기 PDF)·자리 팸플릿(A5 앞뒤, A4 두 장씩) 만들기(`print.mjs`, 글은 맨 위 `EVENT`). 규칙 탭과 같게 알린 상(`PRIZES_ANNOUNCED`)만 금액을 적는다(`npm test`). 사용법은 README "송년회 현수막과 자리 팸플릿" |
 | `tools/report/` | 부서 공지용 주차 결산 그림(PNG)·메일 글(`report.mjs`, 숫자 계산 `compute.js` `computeReport` — 사이트 완료율·운영 화면 추측 통계와 같은 식, 이름·짝·파트별 숫자 없음, 맞힌 사람 0명이면 안 적음, 후기·공감은 그 주차 글만, 짝은 `meta/handover`로 그 주차 짝). 다음 주차 소식은 주차마다 다르고, 2주차 결산에는 1주차 결산 메일(11/26) 뒤 달라진 점(`CHANGES_AFTER`)이 붙는다 — **참여자에게 알리기로 한 것만 넣는다**(파트 이야기·운영 화면 기능은 넣지 않는다). 사용법은 README "부서 공지용 결산 그림과 메일 글" |
 | `src/pages/*` | 화면 |
 | `src/styles.css` | 방탈출 `assets/css/style.css`의 색·테두리·버튼·대사창 값을 따름. 시즌 장식은 여기 넣지 말고 `xmas.css`에 |

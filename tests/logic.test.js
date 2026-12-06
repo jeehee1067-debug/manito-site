@@ -2407,3 +2407,21 @@ test("보안 규칙의 쪽지 글자 수(deliveries·angelGifts message)가 NOTE
   limits.forEach((n) => assert.equal(n, NOTE_MAX));
   assert.equal(NOTE_MAX, 2000);
 });
+
+// 송년회 현수막·자리 팸플릿(tools/print): 규칙 탭에서 알리지 않은 상(2~6등)의 금액은 적지 않는다
+import { bannerHtml, pamphletHtml, EVENT as PRINT_EVENT, announcedPrizes } from "../tools/print/print.mjs";
+import { TITLES as ALL_TITLES } from "../src/lib/titles.js";
+import { PRIZES_ANNOUNCED } from "../src/config/prizes.js";
+test("현수막·팸플릿: 알린 상만, 칭호 소개, 행사 이름", () => {
+  const art = { tree: "", giftRed: "", giftGreen: "", holly: "", hat: "", bow: "", lightsA: "", lightsB: "", chars: ["", "", "", ""] };
+  const banner = bannerHtml({ w: 5000, h: 900, art });
+  assert.ok(banner.includes("size: 5000mm 900mm") && banner.includes(PRINT_EVENT.subtitle));
+  for (const layout of ["a5", "a4"]) {
+    const html = pamphletHtml({ art, layout });
+    for (const t of ALL_TITLES) assert.ok(html.includes(t.label), `칭호 ${t.label}`);
+    assert.ok(html.includes(PRIZES.grand.prize), "1등은 알린 상");
+    const hidden = [PRIZES.bestManito, PRIZES.bestReview, ...PRIZES.tiers].filter((p) => !PRIZES_ANNOUNCED.includes(p.key));
+    for (const p of hidden) assert.ok(!html.includes(p.prize), `알리지 않은 상의 금액(${p.label} ${p.prize})은 팸플릿에 없다`);
+  }
+  assert.deepEqual(announcedPrizes().map((p) => p.key), PRIZES_ANNOUNCED);
+});

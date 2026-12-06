@@ -375,6 +375,21 @@ node tools/recap/recap.mjs 백업.json --out 결과폴더 --font-dir 글꼴폴�
 - 글꼴(Galmuri): `--font-dir`가 없으면 jsDelivr에서 불러온다(인터넷이 막히면 맑은 고딕 등으로 보인다). 글꼴 폴더는 `npm pack galmuri@2.40.3`을 풀어 `package/dist`. 영상은 Playwright(Chromium)로 찍는다(`tools/report`와 같음).
 - 예시로 모양만 보기: `node tools/recap/recap.mjs --sample --out 폴더 [--video]`(화면에 "예시 숫자 · 실제 아님" 띠).
 
+## 송년회 현수막과 자리 팸플릿
+
+사이트와 같은 픽셀·크리스마스 디자인으로 현수막과 자리마다 두는 팸플릿을 만든다(`tools/print/`). 백업이나 Firestore는 필요 없다.
+
+```bash
+node tools/print/print.mjs --out 결과폴더 --font-dir 글꼴폴더 [--banner 5000x900] [--url 사이트주소]
+```
+
+- 결과: `banner-5000x900.pdf`(현수막 실제 크기, 현수막 업체에 보낸다), `pamphlet-a5.pdf`(A5 앞·뒤, 인쇄소용), `pamphlet-a4-2up.pdf`(A4 가로 한 장에 A5 두 장씩 — 사무실 프린터로 양면 "짧은 쪽으로 넘기기" 인쇄 뒤 반으로 자른다. 51명이면 26장), 미리 보기 PNG 3장.
+- 현수막 크기는 `--banner 가로x세로`(mm). 세로를 기준으로 그려서 가로가 달라도 같은 모양이다. 식당 벽 크기에 맞춰 고른다.
+- 팸플릿 앞면: 행사 이름·날짜, 운영진 인사, 오늘의 순서, 휴대폰 안내(결과 탭 "나의 3주 결산"). 뒷면: 나의 추리 노트(써 넣는 칸), 오늘의 칭호 4개(`titles.js`), 상품(규칙 탭에서 알린 1등만 — `PRIZES_ANNOUNCED`, `npm test`가 확인), 잘라서 내 마니또에게 건네는 감사 카드.
+- 글은 `print.mjs` 맨 위 `EVENT`에서 고친다: 시각(`time`)·장소(`place`)는 비어 있으면 적지 않고, 순서(`program`)에 시각·이벤트를 더할 수 있다. 글이 A5를 넘치면 만들 때 알려 준다.
+- `--url`을 주면 팸플릿 휴대폰 칸에 사이트 QR 코드를 넣는다(`npm i --no-save qrcode` 필요). 글꼴은 `tools/recap`과 같다(`--font-dir`가 없으면 jsDelivr).
+- 휴대폰 안내 문구는 결과 탭 "나의 3주 결산"이 배포돼 있어야 맞는다.
+
 ## 중도 이탈 처리 (짝 이어 붙이기)
 
 참여자가 사정으로 빠지면 그 사람만 빼고 원을 이어 붙인다: X(빠지는 사람의 마니또) → Y(빠지는 사람) → Z(Y의 대상)에서 **X가 정한 주차부터 Z를 맡는다.**
