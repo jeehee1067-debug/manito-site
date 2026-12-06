@@ -2425,12 +2425,20 @@ test("현수막·엽서: 크기, 알린 상만, 제목 두 줄, 캐릭터 순서
   // 사용자가 정함 12/6: 맨 오른쪽 남자 캐릭터(4번)를 맨 왼쪽으로
   const order = (html) => [...html.matchAll(/class="leader" src="L(\d)\.png"/g)].map((m) => Number(m[1]));
   assert.deepEqual(LINEUP.order, [4, 1, 2, 3]);
-  assert.deepEqual(order(bannerHtml({ w: 3000, h: 700, art })), [4, 1, 2, 3], "현수막 캐릭터 순서");
-  assert.deepEqual(order(postcardHtml({ art, layout: "card" })), [4, 1, 2, 3], "엽서 캐릭터 순서");
+  // 바닥에 비친 줄(.mirror)이 먼저 같은 순서로 한 번 더 나온다(사용자가 정함 12/6: 무대 바닥이 "휑해졌는데" — 반사·색종이)
+  assert.deepEqual(order(bannerHtml({ w: 3000, h: 700, art })), [4, 1, 2, 3, 4, 1, 2, 3], "현수막 캐릭터 순서");
+  assert.deepEqual(order(postcardHtml({ art, layout: "card" })), [4, 1, 2, 3, 4, 1, 2, 3], "엽서 캐릭터 순서");
+  assert.ok(bannerHtml({ w: 3000, h: 700, art }).includes('class="row mirror" aria-hidden="true"'), "현수막 바닥 반사");
+  assert.ok(postcardHtml({ art, layout: "card" }).includes('class="lineup mirror" aria-hidden="true"'), "엽서 바닥 반사");
   const hidden = [PRIZES.bestManito, PRIZES.bestReview, ...PRIZES.tiers].filter((p) => !PRIZES_ANNOUNCED.includes(p.key));
+  // 사용자가 정함 12/6: 뒷면의 "내 마니또에게 한마디" 칸은 뺐다. 사이트 QR은 참여자에게 알린 주소로 늘 넣는다
+  assert.equal(PRINT_EVENT.url, "https://s1fa-manito.web.app/");
+  const withQr = postcardHtml({ art, layout: "card", qr: '<svg id="qr-test"></svg>' });
+  assert.ok(withQr.includes('<span class="qr"><svg id="qr-test">') && withQr.includes("s1fa-manito.web.app<"), "뒷면에 QR과 짧은 주소");
+  assert.ok(postcardHtml({ art, layout: "card", url: "" }).match(/class="phone"/), "주소가 없어도 휴대폰 안내는 남는다");
   for (const layout of ["card", "bleed", "a4"]) {
     const html = postcardHtml({ art, layout, bleed: 2 });
-    assert.ok(html.includes(PRINT_EVENT.subtitle) && html.includes("To. 나의 마니또"), layout);
+    assert.ok(html.includes(PRINT_EVENT.subtitle) && !html.includes("To. 나의 마니또") && !html.includes("From."), layout);
     assert.ok(html.includes(PRINT_EVENT.title[0]) && PRINT_EVENT.title[1].split(" ").every((w) => html.includes(w)), "엽서 제목");
     assert.ok(html.includes(PRIZES.grand.prize), "1등은 알린 상");
     for (const p of hidden) assert.ok(!html.includes(p.prize), `알리지 않은 상의 금액(${p.label} ${p.prize})은 엽서에 없다`);
@@ -2444,5 +2452,13 @@ test("현수막·엽서: 크기, 알린 상만, 제목 두 줄, 캐릭터 순서
   assert.equal(sceneSvg({ wU: 100, hU: 148, seed: 5 }), sceneSvg({ wU: 100, hU: 148, seed: 5 }), "배경은 늘 같은 자리에(정해진 수열)");
   // 글자에 겹친 별을 지우는 clearStars가 찾는 표시(빠지면 "2026."이 "2026:"처럼 보이는 겹침이 다시 생긴다)
   assert.ok((sceneSvg({ wU: 100, hU: 148, seed: 5 }).match(/class="tw"/g) || []).length > 50, "또렷한 별에 class=\"tw\"");
+  // 사용자가 정함 12/6: 바닥은 눈 언덕(연한 하늘색·흰색 언덕) 대신 금빛 수평선이 있는 무대 바닥. 뒷면 배경은 바닥·전구 줄 없이
+  const front = sceneSvg({ wU: 100, hU: 148, seed: 5, ground: 13 }), plain = sceneSvg({ wU: 100, hU: 148, seed: 9, ground: 0, lights: false, density: 0.35 });
+  assert.ok(front.includes('id="s5ln"') && !front.includes("#c9d8f5") && !front.includes("#f7faff"), "앞면 바닥: 금빛 선, 눈 언덕 없음");
+  assert.ok(!plain.includes('id="s9ln"') && !plain.includes("<g transform"), "뒷면 배경: 바닥·전구 없음");
+  const paper = (svg) => (svg.match(/<rect [^>]*transform="rotate\(/g) || []).length;
+  assert.equal(paper(front), 0, "색종이는 confetti를 줄 때만");
+  assert.equal(paper(sceneSvg({ wU: 100, hU: 148, seed: 5, ground: 13, confetti: 1.3 })), 130, "바닥 색종이 수 = 가로 × confetti");
+  assert.equal(paper(sceneSvg({ wU: 100, hU: 148, seed: 9, ground: 0, confetti: 2 })), 0, "바닥이 없으면 색종이도 없다");
   assert.deepEqual(announcedPrizes().map((p) => p.key), PRIZES_ANNOUNCED);
 });
