@@ -22,6 +22,8 @@ import GoldPopup from "./pages/GoldPopup.jsx";
 import AngelPopup from "./pages/AngelPopup.jsx";
 import HandoverPopup from "./pages/HandoverPopup.jsx";
 import RevealPopup from "./pages/RevealPopup.jsx";
+import ClueFixPopup from "./pages/ClueFixPopup.jsx";
+import ClueFixAnnounce from "./pages/ClueFixAnnounce.jsx";
 import { Garland, XmasFooter } from "./xmas.jsx";
 import { Icon, TAB_ICON } from "./icons.jsx";
 import { Giver, Panel } from "./ui.jsx";
@@ -357,6 +359,18 @@ function Session({ user, logout }) {
     return onSnapshot(progressRef(), (s) => setCrowd(s.exists() ? s.data() : null), () => setCrowd(null));
   }, [crowdOn]);
 
+  // 운영진 안내 팝업 다시 보기(규칙 탭 맨 위 버튼 → ClueFixAnnounce forced)
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const openAnnounce = useCallback(() => setAnnounceOpen(true), []);
+
+  // 내 마니또가 공개된 단서를 바로잡았다는 알림(clueFixes/{나}, 규칙 20261201): 팝업과 추리 보드 단서 칸이 같이 쓴다.
+  // 미션 진행·최종 지목 단계에만 1건 구독한다(대부분 문서가 없다). 콘솔의 규칙이 예전 것이면 조용히 없음으로 둔다.
+  const [clueFix, setClueFix] = useState(null);
+  useEffect(() => {
+    if (!crowdOn) { setClueFix(null); return undefined; }
+    return onSnapshot(doc(db, "clueFixes", myPidForSeen), (s) => setClueFix(s.exists() ? s.data() : null), () => setClueFix(null));
+  }, [crowdOn, myPidForSeen]);
+
   // 마니또에게서 온 것(완료 알림·쪽지): 내 미션(인증 안 한 미션 알림), 추리 보드, 안 읽은 표시가 같이 쓴다(한 번만 읽기).
   const [inbox, setInbox] = useState([]);
   useEffect(() => {
@@ -479,8 +493,10 @@ function Session({ user, logout }) {
       fromReceiver,
       modNotes,
       crowd,
+      clueFix,
+      openAnnounce,
     };
-  }, [user, config, me, roster, avatars, loadAvatar, setAvatarLocal, myReceiver, inbox, angelInbox, fromReceiver, modNotes, crowd]);
+  }, [user, config, me, roster, avatars, loadAvatar, setAvatarLocal, myReceiver, inbox, angelInbox, fromReceiver, modNotes, crowd, clueFix, openAnnounce]);
 
   if (config === FAILED) return <LoadFailed code={failCode} retry={() => { setConfig(undefined); setRecheckNo((n) => n + 1); }} logout={logout} />;
   if (config === undefined || me === undefined || roster === undefined) return <Loading />;
@@ -569,6 +585,8 @@ function Session({ user, logout }) {
         {ctx.myPid && <HandoverPopup myPid={ctx.myPid} uid={user.uid} phase={config.phase} go={setTab} />}
         {/* 송년회 공개 단계: 무대에서 내 짝이 공개되는 순간 어느 탭에서나 뜨는 팝업(결과 탭 "나의 3주 결산"과 같은 계산) */}
         {ctx.myPid && config.phase === PHASE.REVEAL && <RevealPopup myPid={ctx.myPid} uid={user.uid} go={setTab} />}
+        {(ctx.myPid || ctx.isAdmin) && <ClueFixAnnounce uid={user.uid} phase={config.phase} go={setTab} auto={Boolean(ctx.myPid)} canGo={Boolean(ctx.myPid)} forced={announceOpen} onClose={() => setAnnounceOpen(false)} />}
+        {ctx.myPid && <ClueFixPopup uid={user.uid} fix={clueFix} phase={config.phase} released={config.cluesReleased || 0} go={setTab} />}
         {ctx.myPid && <ReminderBar myPid={ctx.myPid} config={config} inbox={inbox} current={current} go={setTab} modNew={modItems.filter((m) => !seen.mod.includes(m.id)).length} crowd={crowd} />}
         {/* 예약(자동 진행) 실행기: 운영자·공동 운영자의 화면이 열려 있는 동안 예약 시각이 지난 작업을 실행한다 */}
         {ctx.isAdmin && <AutoRunner />}

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { collection, doc, getDoc, increment, onSnapshot, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { useApp, Loading } from "../App.jsx";
-import { CARD_HOW, cardFlow, cardHow, DROP_TIP, DROP_TIP_SHORT, EXTRA_NOTES_MAX, FIRST_CLUE_DATE, PROFILE_DUE, shortDate, LEVEL_LABEL, MISSION_CARDS, PHASE, PRAISE_SLOT, SCHEDULE, SPEND_GUIDE_WON, scheduleLabel, todayYmd, weekDeadline, deadlinePassed, isGoldCard, isNewCard } from "../lib/constants.js";
+import { CARD_HOW, cardFlow, cardHow, DROP_TIP, DROP_TIP_SHORT, EXTRA_NOTES_MAX, NOTE_MAX, FIRST_CLUE_DATE, PROFILE_DUE, shortDate, LEVEL_LABEL, MISSION_CARDS, PHASE, PRAISE_SLOT, SCHEDULE, SPEND_GUIDE_WON, scheduleLabel, todayYmd, weekDeadline, deadlinePassed, isGoldCard, isNewCard } from "../lib/constants.js";
 import { DEAL_COUNT, dealCards, goldDeal } from "../lib/cards.js";
 import { isGoldChoice } from "../lib/gold.js";
 import { syncClues } from "../lib/sync.js";
@@ -12,6 +12,7 @@ import { GOLD_DRAW, TICKET_RULES } from "../config/prizes.js";
 import { cardCost, cardLevel } from "../lib/scoring.js";
 import { bump } from "../lib/writes.js";
 import { progressView } from "../lib/progress.js";
+import { angelGiftStatus } from "../lib/angels.js";
 
 // 대상 이름은 처음에 가려 둔다(사무실에서 화면을 열면 옆 사람이 볼 수 있어서). "이름 보기"를 누르면 이만큼 보인다.
 const SHOW_MS = 60 * 1000;
@@ -132,7 +133,9 @@ export default function MyMission({ active = true }) {
   // 인증 목록이 오기 전에는 "인증 안 한 미션"으로 세지 않는다(잠깐 잘못 보이지 않게)
   const pending = mine ? [...new Set(inboxSlots)].filter((slot) => !mine.some((r) => r.slot === slot)) : [];
   // 인증 입력: 내가 인증한 미션 + 확인한 수호천사 미션(scoring.js와 같은 기준, 최대 3)
-  const myEntries = Math.min(TICKET_RULES.maxReceiverEntries, (mine || []).filter((r) => !r.voided).length + angelInbox.filter((g) => g.confirmed).length);
+  // 수호천사 미션은 내가 받았다고 직접 표시한 것만 확인(angels.js angelGiftStatus)
+  const angelCounted = angelGiftStatus(angelInbox);
+  const myEntries = Math.min(TICKET_RULES.maxReceiverEntries, (mine || []).filter((r) => !r.voided).length + angelCounted.filter((g) => g.counted).length);
 
   // 가려 둔 동안에는 화면 어디에도 대상 이름을 쓰지 않는다
   // 존칭까지 붙인 이름("홍길동님"). 가려 둔 동안에는 "내 대상".
@@ -156,7 +159,7 @@ export default function MyMission({ active = true }) {
   const cardChecks = (mine || []).filter((r) => r.cardMatch === undefined && !r.voided
     && inbox.some((d) => d.kind === "mission" && d.slot === r.slot && d.card && TICKET_RULES.cardBonus[d.card.level] > 0)).length;
   if ((running || config.phase === PHASE.GUESSING) && cardChecks > 0) todo.push({ text: `인증한 미션 ${cardChecks}건의 카드 확인하기 (추리 보드 '내가 인증한 것')`, href: "#detective" });
-  if (running && angelInbox.some((g) => !g.confirmed)) todo.push({ text: "수호천사가 보낸 것 확인하기", href: "#detective" });
+  if (running && angelCounted.some((g) => !g.counted)) todo.push({ text: "수호천사가 보낸 것 받았는지 표시하기", href: "#detective" });
   if (running && angelTodo > 0) todo.push({ text: "수호천사 미션 하기 (이 화면 아래 '수호천사 미션')", href: null });
 
   return (
@@ -219,7 +222,7 @@ export default function MyMission({ active = true }) {
           {fromReceiver.map((m) => (
             <Dialogue key={m.id} speaker={`내 대상 · ${m.slot}주차`} tone="gold"><p>{m.message}</p></Dialogue>
           ))}
-          <p className="small muted">답하고 싶으면 완료한 주차의 "쪽지 더 보내기"를 써 보세요. 정체가 들키지 않게 조심!</p>
+          <p className="small muted">답하고 싶으면 "쪽지 더 보내기"(완료 전이면 "완료 전에 쪽지 먼저 보내기")를 써 보세요. <b>파트·이름·자리처럼 정체를 바로 묻는 직접적인 질문에는 답하지 않거나 얼버무려도 돼요. 이때 답이 사실과 다르더라도 불이익은 없어요.</b> 그 밖의 한마디에는 평소처럼 답해 주세요(단서는 사실대로, 특정한 다른 사람인 척은 하지 않기).</p>
         </Panel>
       )}
 
@@ -538,8 +541,9 @@ function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, note
                 : how === "site" ? "쪽지 (이 글이 미션이에요 · 익명으로 전달)"
                   : "쪽지 (선택 · 둔 곳을 알려 주세요, 익명으로 전달)"}
             </span>
-            <textarea className="pk-input" rows={3} maxLength={500} value={message} onChange={(e) => setMessage(e.target.value)}
+            <textarea className="pk-input" rows={how === "site" && !isPraise ? 6 : 3} maxLength={NOTE_MAX} value={message} onChange={(e) => setMessage(e.target.value)}
               placeholder={isPraise ? "올해 고마웠던 점, 멋있었던 순간" : how === "site" ? "카드 내용대로 쪽지를 써 주세요. 이 글이 내 대상에게 가요" : "예: 분석실 신발장 맨 위 칸을 확인해 보세요"} />
+            <span className="small muted note-count">{message.length} / {NOTE_MAX}자</span>
           </label>
           {!isPraise && how !== "site" && (
             <label className="check">
@@ -683,8 +687,9 @@ function MoreNotes({ slot, myPid, receiverPid, receiverName, code, sent, showCod
         <form className="stack" onSubmit={send}>
           <label>
             <span className="panel-label">{receiverName}에게 {pre ? "먼저 보내는" : "더 보내는"} 쪽지 (익명, 남은 횟수 {left})</span>
-            <textarea className="pk-input" rows={3} maxLength={500} value={text} onChange={(e) => setText(e.target.value)}
+            <textarea className="pk-input" rows={4} maxLength={NOTE_MAX} value={text} onChange={(e) => setText(e.target.value)}
               placeholder={pre ? "예: 마니또 카페 메뉴판 — 1) 아메리카노 2) 유자차 3) 초코 과자. '마니또에게 한마디'로 주문해 주세요!" : "예: 둘째 날 응원이에요. 오늘도 힘내세요!"} />
+            <span className="small muted note-count">{text.length} / {NOTE_MAX}자</span>
           </label>
           {showCode && (
             <label className="check">
@@ -777,6 +782,8 @@ function AngelMission({ receiverPid, active = true }) {
   }, [receiverPid]);
   const name = shown ? `${nameOf(receiverPid)}님` : "도와줄 사람";
   const next = [1, 2].find((k) => gifts[k] === null);
+  // 확인은 대상이 미션마다 "받은 게 맞아요"라고 직접 표시한 것만(angels.js angelGiftStatus)
+  const status = Object.fromEntries(angelGiftStatus([gifts[1], gifts[2]].filter(Boolean)).map((g) => [g.k, g]));
   const running = config.phase === PHASE.RUNNING;
   async function send(e) {
     e.preventDefault();
@@ -797,14 +804,16 @@ function AngelMission({ receiverPid, active = true }) {
       <Panel title="수호천사 미션" id="angel-mission">
         <p className="small">
           마니또에게 아무것도 받지 못한 사람이에요. 몰래 챙겨 주고 아래에 "완료 알리기"를 눌러 주세요. 그 사람에게는 "수호천사가 보낸 것"으로 가고(누구인지는 몰라요),
-          확인되면 응모권 +{TICKET_RULES.angelPerMission}장이에요. 송년회에서 수호천사로 소개돼요.
+          그 사람이 미션마다 "수호천사에게 받은 게 맞아요"라고 표시하면 확인돼 응모권 +{TICKET_RULES.angelPerMission}장씩이에요. 송년회에서 수호천사로 소개돼요.
         </p>
         <p>
           <span className={shown ? "target-name sm" : "target-name sm masked"}>{shown ? nameOf(receiverPid) : "● ● ●"}</span>{" "}
           <button type="button" className="pk-btn sm" aria-pressed={shown} onClick={() => setShown(!shown)}>{shown ? "가리기" : "이름 보기"}</button>
         </p>
         {[1, 2].map((k) => gifts[k] && (
-          <p key={k} className="small">{k}번: {gifts[k].text} — {gifts[k].confirmed ? `확인됨 ("${gifts[k].review}")` : "확인 기다리는 중"}</p>
+          <p key={k} className="small">{k}번: {gifts[k].text} — {status[k]?.counted
+            ? `확인됨 · 대상의 답장: "${gifts[k].review}"`
+            : "확인 기다리는 중 (대상이 이 미션을 받았다고 표시하면 확인돼요)"}</p>
         ))}
         {running && next && (
           <form className="stack" onSubmit={send}>
@@ -814,7 +823,7 @@ function AngelMission({ receiverPid, active = true }) {
             </label>
             <label>
               <span className="panel-label">쪽지 (선택, 익명으로 전달)</span>
-              <textarea className="pk-input" rows={2} maxLength={500} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="예: 오늘 하루도 힘내세요!" />
+              <textarea className="pk-input" rows={2} maxLength={NOTE_MAX} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="예: 오늘 하루도 힘내세요!" />
             </label>
             <button className="pk-btn main sm" disabled={busy}>수호천사 미션 완료 알리기</button>
           </form>

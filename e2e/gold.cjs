@@ -36,7 +36,7 @@ async function tokenOf(email) {
   // 사람이 볼 사진이라 2배 해상도로 연다(그 밖에는 helpers.cjs maker와 같다)
   const mk = async (label, viewport = { width: 420, height: 900 }) => {
     const ctx = await b.newContext({ viewport, deviceScaleFactor: 2 });
-    await ctx.addInitScript(() => { try { localStorage.setItem("manito:adminFull", "1"); } catch {} });
+    await ctx.addInitScript(() => { try { localStorage.setItem("manito:adminFull", "1"); if (!localStorage.getItem("manito:announceSeen")) localStorage.setItem("manito:announceSeen", '["*"]'); } catch {} });
     const page = await ctx.newPage();
     page.on("dialog", (d) => { dialogs.push(d.message()); d.accept(); });
     page.on("console", (m) => (m.type() === "error" || m.type() === "warning") && !m.text().includes("TUNNEL") && errs.push(`[${label}] ${m.text().slice(0, 160)}`));
@@ -112,6 +112,7 @@ async function tokenOf(email) {
     // 마바: 돈이 드는 황금 카드(마니또 카페), 사아: 돈 안 드는 황금 카드
     for (const [n, paid] of [["마바", true], ["사아", false]]) {
       const p = u[n];
+      await H.tab(p, "내 미션"); // 짝에 따라 앞 사람(마바)의 대상이라 추리 보드 탭에 가 있을 수 있다
       const s = H.panel(p, "2주차 미션");
       await s.locator(".level-pick.is-gold").click();
       const cards = s.locator(".dealt .card.is-gold");
@@ -254,7 +255,8 @@ async function tokenOf(email) {
     await H.tab(g, "규칙");
     const gold = H.panel(g, "2주차부터: 새 카드와 ✨ 황금 카드");
     await gold.getByText("매주 5명").waitFor();
-    await gold.getByText("밸런스 게임, 방탈출 쪽지, 비밀 지령, 실황 중계").waitFor();
+    await gold.getByText("밸런스 게임, 비밀 지령, 실황 중계").waitFor();
+    await gold.getByText("방탈출 쪽지는 2주차까지만 나왔어요.").waitFor(); // 12/1: 3주차에서 뺌
     await shot(gold, "rules-gold");
     await shot(H.panel(g, "미션 카드"), "rules-cards");
     await g.screenshot({ path: path.join(SHOTS, `${String(++shotNo).padStart(2, "0")}-rules-full.png`), fullPage: true });

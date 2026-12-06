@@ -7,11 +7,11 @@ import { forgetFeed } from "../lib/feedCache.js";
 import { patchFeedDigest } from "../lib/feedDigest.js";
 import { useApp } from "../App.jsx";
 import { HowTag, Panel } from "../ui.jsx";
-import { PHASE, PHASES, CARD_HOW, CLUE_COUNT, LEVEL_LABEL, MAIL_DOMAIN, PART_HINT_IDX, PRAISE_SLOT, REVIEW_EDITS_MAX, RULES_VERSION } from "../lib/constants.js";
+import { PHASE, PHASES, CARD_HOW, CLUE_COUNT, LEVEL_LABEL, MAIL_DOMAIN, PART_HINT_IDX, PRAISE_SLOT, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, RULES_VERSION } from "../lib/constants.js";
 import { SLOT_STATUS_LABEL, assignmentHealth, cardPicks, clueAnswers, codeProblems, cluesDoneSet, midGuessStats, pairRows, receiverCodesOf, sameCodes, unresolvedSlots } from "../lib/pairs.js";
 import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAssignments } from "../lib/assign.js";
 import { computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
-import { angelQueue, angelQueueStatus, matchAngels, needyReceivers } from "../lib/angels.js";
+import { angelGiftStatus, angelQueue, angelQueueStatus, matchAngels, needyReceivers } from "../lib/angels.js";
 import { GOLD_DRAW, PRIZES, TICKET_RULES as R } from "../config/prizes.js";
 import { drawGold, goldCandidates, goldCount, goldWeekClosed, isGoldChoice } from "../lib/gold.js";
 import { secureRandom } from "../lib/random.js";
@@ -321,9 +321,11 @@ function AdminFull() {
       {phase >= PHASE.RUNNING && <Angels />}
       <Pairs />
       {phase === PHASE.RUNNING && <HandoverPanel />}
+      {phase === PHASE.RUNNING && <SlotReset />}
       {phase >= PHASE.RUNNING && <CardPicks />}
       {phase >= PHASE.RUNNING && <GoldDraw />}
       {phase >= PHASE.RUNNING && <MidGuesses />}
+      {phase >= PHASE.RUNNING && <ClueFixLog />}
       {phase >= PHASE.RUNNING && phase <= PHASE.SCORING && <Moderation />}
       {phase === PHASE.SCORING && <Scoring />}
       {phase >= PHASE.RUNNING && <Accounts />}
@@ -1031,7 +1033,7 @@ function Running() {
         </div>
         <p className="small">
           주차를 올리면 그 주차 미션이 열려요. 3주차는 칭찬 카드예요. 2·3주차를 열 때, 그때까지 마니또에게 아무것도 받지 못한 사람에게
-          수호천사가 먼저 지원한 순서대로 자동 연결돼요.
+          수호천사가 먼저 지원한 순서대로(받는 사람과 다른 파트인 지원자 먼저) 자동 연결돼요.
         </p>
       </Panel>
 
@@ -1344,7 +1346,7 @@ function Moderation() {
 // 쪽지 검토: 익명 쪽지로 괴롭히는 일이 없게 운영자가 미션 중에도 쪽지를 본다(운영자는 참여하지 않는다).
 // 받는 사람이 신고한 쪽지(noteFlags)가 먼저 보이고, 가리면 받는 사람 화면에서 내용이 안 보인다.
 // 수호천사: 마니또가 아무것도 안 해서 받은 게 없는 사람에게, "수호천사 지원하기"를 누른 참여자를 몰래 연결한다.
-// 누구를 연결할지는 운영자가 고르지 않는다: 먼저 지원한 순서대로 자동으로 짝짓는다(기준은 src/lib/angels.js).
+// 누구를 연결할지는 운영자가 고르지 않는다: 먼저 지원한 순서대로, 받는 사람과 다른 파트인 지원자를 먼저 자동으로 짝짓는다(기준은 src/lib/angels.js).
 // 수호천사가 한 미션을 받는 사람이 확인하면 수호천사는 1건당 응모권 +1(최대 2), 받는 사람은 인증 입력으로 친다(scoring.js).
 
 // 지금 자료를 새로 읽어 angels.js의 기준대로 연결한다. 주차를 올릴 때(자동)와 "지금 순서대로 연결"에서 쓴다.
@@ -1372,7 +1374,11 @@ async function linkAngelsNow(week) {
   }
   return made;
 }
-const angelPeople = (roster) => roster.map((r) => ({ pid: r.pid, joined: Boolean(r.uid), dropout: Boolean(r.dropout), disqualified: Boolean(r.disqualified) }));
+const angelPeople = (roster) => roster.map((r) => ({ pid: r.pid, part: r.part || "", joined: Boolean(r.uid), dropout: Boolean(r.dropout), disqualified: Boolean(r.disqualified) }));
+const samePartOf = (roster) => {
+  const key = (pid) => String(roster.find((r) => r.pid === pid)?.part || "").replace(/\s+/g, "").toLowerCase();
+  return (a, b) => Boolean(key(a)) && key(a) === key(b);
+};
 const stampText = (t) => (t?.toDate ? t.toDate().toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 
 function Angels() {
@@ -1394,7 +1400,9 @@ function Angels() {
   const orderOf = Object.fromEntries(queue.map((v) => [v.pid, v.order]));
   const needy = needyReceivers({ rows, angels, week, people });
   const pending = matchAngels({ rows, volunteers, angels, week, people, skips }); // 지금 누르면 연결될 짝
-  const giftsOf = (r) => [1, 2].map((k) => gifts[`${r}_${k}`]).filter(Boolean);
+  // 확인은 대상이 미션마다 직접 표시한 것만(angels.js angelGiftStatus)
+  const giftsOf = (r) => angelGiftStatus([1, 2].map((k) => gifts[`${r}_${k}`]).filter(Boolean));
+  const samePart = samePartOf(roster);
   const STATE = { linked: (v) => `연결됨 → ${nameOf(v.receiverPid)}`, waiting: () => "대기", own: () => `${week - 1}주차까지 자기 미션을 다 하지 않아 건너뜀(하면 연결될 수 있어요)` };
 
   async function runNow() {
@@ -1431,6 +1439,7 @@ function Angels() {
       <p className="small">
         마니또가 미션을 안 해서 받은 게 없는 사람에게, 응모권을 더 받고 싶어 지원한 참여자를 몰래 연결해요. <b>누구를 연결할지는 운영자가 고르지 않아요.</b>
         {" "}2·3주차를 열 때, 그때까지 마니또의 완료 알림이 한 건도 없는 사람(가입했고 중도 이탈이 아닌 사람)에게 <b>먼저 지원한 순서대로</b> 자동 연결돼요.
+        {" "}<b>받는 사람과 다른 파트인 지원자를 먼저</b> 붙이고(같은 파트 지원자는 순서가 빨라도 일단 건너뜀), 다른 파트 지원자로 채우지 못한 사람에게만 같은 파트 지원자를 순서대로 붙여요.
         받는 사람 본인, 그 사람의 마니또, 닫힌 주차의 자기 미션을 다 하지 않은 지원자는 건너뛰고, 한 사람에게 한 명씩만 연결해요.
         수호천사가 한 미션을 받는 사람이 확인하면 수호천사는 1건당 응모권 +1(최대 2), 받는 사람은 인증 입력으로 쳐요(보상과 합쳐 최대 3이라 이중으로 받지 않아요).
         이 화면에 누가 누구를 돕는지 보이니 주의해 주세요.
@@ -1448,7 +1457,7 @@ function Angels() {
           </p>
           <div className="inline">
             <button className="pk-btn sm" disabled={busy || pending.length === 0} onClick={runNow}>지금 순서대로 연결 ({pending.length}쌍)</button>
-            {pending.length > 0 && <span className="small">연결될 짝: {pending.map((p) => `${nameOf(p.receiverPid)} ← ${nameOf(p.angelPid)}(지원 ${p.order}번째)`).join(", ")}</span>}
+            {pending.length > 0 && <span className="small">연결될 짝: {pending.map((p) => `${nameOf(p.receiverPid)} ← ${nameOf(p.angelPid)}(지원 ${p.order}번째${p.samePart ? ", 같은 파트" : ""})`).join(", ")}</span>}
           </div>
           <p className="small muted">주차를 열 때 자동으로 연결되므로 보통은 누를 일이 없어요. 그 뒤에 지원자가 생겼거나 자기 미션을 마친 지원자가 있을 때만 짝이 생겨요.</p>
         </>
@@ -1459,8 +1468,8 @@ function Angels() {
             const g = giftsOf(r);
             return (
               <li key={r} className="row-item">
-                <span>{nameOf(r)} ← 수호천사 {nameOf(a.angelPid)} <span className="small muted">({orderOf[a.angelPid] ? `지원 ${orderOf[a.angelPid]}번째` : "지금은 지원 취소·제외 상태"}, {stampText(a.at)} 연결)</span> · 미션 {g.length}건, 확인 {g.filter((x) => x.confirmed).length}건</span>
-                {g.map((x) => <p key={x.k} className="small">{x.k}번: {x.text}{x.message ? ` — "${x.message}"` : ""}{x.confirmed ? ` (확인: ${x.review})` : " (확인 대기)"}</p>)}
+                <span>{nameOf(r)} ← 수호천사 {nameOf(a.angelPid)} <span className="small muted">({orderOf[a.angelPid] ? `지원 ${orderOf[a.angelPid]}번째` : "지금은 지원 취소·제외 상태"}{samePart(r, a.angelPid) ? ", 같은 파트" : ""}, {stampText(a.at)} 연결)</span> · 미션 {g.length}건, 확인 {g.filter((x) => x.counted).length}건</span>
+                {g.map((x) => <p key={x.k} className="small">{x.k}번: {x.text}{x.message ? ` — "${x.message}"` : ""}{x.counted ? ` (대상이 받았다고 표시 · 답장: ${x.review})` : " (대상이 아직 표시 안 함)"}</p>)}
                 {running && g.length === 0 && <button className="text-btn" disabled={busy} onClick={() => passOn(r, a.angelPid)}>연결 풀고 다음 순번으로</button>}
               </li>
             );
@@ -1950,6 +1959,113 @@ async function handoverData(leaver) {
   return { config, roster, assignments, giverCodes, receiverCodes, missions, progress, angels, handover: handoverDoc, deliveries, redeemed: new Set(Object.keys(redemptions)), clues, notices };
 }
 
+// 완료 되돌리기(사용자가 정함, 12/1: "특정 사람만 주차 완료를 되돌리기 할 수 있게" — 3주차 카드를 잘못 골라 완료한 참여자).
+// 한 사람의 지금 열린 주차만: 고른 카드·완료 표시를 지우고 완료 알림(deliveries/{대상}_{주차})을 지운다. 쪽지 수·추가 쪽지는 그대로.
+// 그 사람은 새로 고친 뒤 카드를 다시 고르고 다시 완료를 알린다. 대상이 그 주차 코드로 이미 인증했으면 되돌릴 수 없다(보안 규칙도 막는다).
+// 처음 운영자만, 미션 진행 단계에만. meta/slotResets.items에 기록(누구·주차·보냈던 카드와 글)을 같은 묶음으로 남긴다(규칙 20261203 slotResetBatch).
+// 패널 제목에 "주차"·"중도 이탈"을 넣지 않는다(E2E가 그 낱말로 다른 패널을 찾는다).
+function SlotReset() {
+  const { config, user, nameOf } = useApp();
+  const isOwner = useIsOwner();
+  const { ready, rows } = usePairs();
+  const [log, setLog] = useState(null);
+  const [pick, setPick] = useState("");
+  const [prev, setPrev] = useState(null); // 고른 사람의 지금 완료 알림 { message, card, kind } 또는 null
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [sent, setSent] = useState(""); // 되돌린 뒤 보여 줄 "보냈던 글"(전해 주라고)
+  useEffect(() => onSnapshot(doc(db, "meta", "slotResets"), (s) => setLog(s.exists() ? s.data().items || [] : []), () => setLog([])), []);
+  const week = config.week || 1;
+  const row = rows.find((r) => r.giverPid === pick && !r.left);
+  const slot = row?.slots?.[week];
+  useEffect(() => {
+    setPrev(null); setTyped("");
+    if (!pick || !slot?.receiverPid) return;
+    getDoc(doc(db, "deliveries", `${slot.receiverPid}_${week}`))
+      .then((s) => setPrev(s.exists() ? { message: s.data().message || "", card: s.data().card || null, kind: s.data().kind || "" } : { message: "", card: null, kind: "" }))
+      .catch(() => setPrev({ message: "", card: null, kind: "" }));
+  }, [pick, week, slot?.receiverPid]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!isOwner || !ready || !log) return null;
+  const candidates = rows.filter((r) => !r.left && r.slots?.[week]?.done).sort((a, b) => nameOf(a.giverPid).localeCompare(nameOf(b.giverPid), "ko"));
+  const blocked = slot && (slot.status === "redeemed" || slot.voided); // 대상이 그 주차 코드로 인증함(무효 처리된 인증 포함)
+  const name = pick ? nameOf(pick) : "";
+
+  async function run() {
+    if (!row || !slot || blocked) return;
+    if (typed.trim() !== name) { setMsg(`확인을 위해 이름 "${name}"을(를) 그대로 적어 주세요.`); return; }
+    if (!window.confirm(`${name}님의 ${week}주차 완료를 되돌릴까요?\n\n· 고른 카드와 완료 표시, 대상에게 간 완료 알림이 지워져요(쪽지 더 보내기로 보낸 쪽지는 그대로).\n· ${name}님은 새로 고친 뒤 카드를 다시 고르고 다시 완료를 알려야 해요.`)) return;
+    setBusy(true); setMsg("");
+    try {
+      const doneLeft = Object.entries(row.slots || {}).filter(([s, x]) => Number(s) !== week && x?.done).length;
+      const item = {
+        pid: pick, receiverPid: slot.receiverPid, slot: week, at: Date.now(), by: user.uid,
+        choice: slot.cardId ? { cardId: slot.cardId, level: slot.level || null, text: slot.text || "" } : null,
+        kind: prev?.kind || null, message: prev?.message || "", card: prev?.card || null,
+      };
+      const b = writeBatch(db);
+      b.set(doc(db, "meta", "slotResets"), { items: arrayUnion(item) }, { merge: true });
+      b.update(doc(db, "giverMissions", pick), { [`choices.${week}`]: deleteField(), [`done.${week}`]: deleteField() });
+      b.delete(doc(db, "deliveries", `${slot.receiverPid}_${week}`));
+      b.set(doc(db, "progress", pick), { doneCount: doneLeft }, { merge: true });
+      await b.commit();
+      setSent(prev?.message || "");
+      setMsg(`${name}님의 ${week}주차 완료를 되돌렸어요. ${name}님께 새로 고친 뒤 ${week}주차 카드를 다시 고르고 다시 완료해 달라고 알려 주세요.`);
+      setPick(""); setTyped("");
+    } catch (e) {
+      setMsg(e?.code === "permission-denied"
+        ? "되돌리지 못했어요. 대상이 이미 인증했거나, 콘솔의 보안 규칙이 예전 것(20261203 전)일 수 있어요."
+        : "되돌리지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const when = (ms) => new Date(ms).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return (
+    <Panel title="완료 되돌리기 (한 사람)">
+      <p className="small">
+        카드를 잘못 골라 완료한 사람처럼, <b>한 사람의 지금 열린 {week}주차 완료만</b> 되돌려요. 고른 카드·완료 표시와 대상에게 간 완료 알림이 지워지고
+        (쪽지 더 보내기로 보낸 쪽지는 그대로), 그 사람은 새로 고친 뒤 카드를 다시 고르고 다시 완료를 알려야 해요. 대상이 이미 그 코드로 인증했으면 되돌릴 수 없어요.
+        처음 운영자만 할 수 있어요.
+      </p>
+      <label className="stack">
+        <span className="panel-label">{week}주차를 완료한 사람</span>
+        <select className="pk-input" value={pick} onChange={(e) => { setPick(e.target.value); setMsg(""); setSent(""); }} aria-label="완료를 되돌릴 사람">
+          <option value="">사람 고르기 ({candidates.length}명)</option>
+          {candidates.map((r) => <option key={r.giverPid} value={r.giverPid}>{nameOf(r.giverPid)}</option>)}
+        </select>
+      </label>
+      {pick && slot && (
+        <div className="stack small reset-preview">
+          <p>고른 카드: <b>{slot.cardId === "praise" || slot.level === "praise" ? "칭찬만" : `[${LEVEL_LABEL[slot.level] || slot.level || "?"}] ${slot.text || "(카드 없음)"}`}</b></p>
+          <p>대상에게 간 글: {prev === null ? "불러오는 중" : prev.message ? `"${prev.message}"` : "(빈 글)"}</p>
+          {blocked && <p className="error">대상이 이미 이 주차 코드로 인증해서 되돌릴 수 없어요.</p>}
+          {!blocked && (slot.reported || slot.verdict) && <p className="note">이 주차에 "받은 게 없어요" 신고나 운영자 확인 기록이 있어요. 되돌린 뒤 다시 완료되면 확인 기록을 다시 봐 주세요.</p>}
+          {!blocked && (
+            <div className="inline">
+              <input className="pk-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`확인: "${name}" 입력`} aria-label="되돌릴 사람 이름 확인" />
+              <button type="button" className="pk-btn sm" disabled={busy || typed.trim() !== name} onClick={run}>{week}주차 완료 되돌리기</button>
+            </div>
+          )}
+        </div>
+      )}
+      {msg && <p className="note small" role="status">{msg}</p>}
+      {sent && <p className="small">되돌리기 전에 보냈던 글(그 사람에게 전해 주세요): <span className="mono">"{sent}"</span></p>}
+      {log.length > 0 && (
+        <details className="small">
+          <summary>되돌린 기록 {log.length}건</summary>
+          <ul className="plain">
+            {[...log].sort((a, b) => (b.at || 0) - (a.at || 0)).map((x) => (
+              <li key={`${x.pid}_${x.slot}_${x.at}`}>{when(x.at)} · {nameOf(x.pid)} {x.slot}주차 · 고른 카드 {x.choice ? (x.choice.level === "praise" ? "칭찬만" : x.choice.text) : "없음"}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Panel>
+  );
+}
+
 function HandoverPanel() {
   const isOwner = useIsOwner();
   const { nameOf } = useApp();
@@ -2189,6 +2305,45 @@ function Pairs() {
 // 주차마다 남긴 사람·맞힌 사람 수는 바로 보이고, 누가 누구를 골랐는지(= 짝이 드러남)는 "사람별 보기"를 눌러야 보인다.
 // 읽기: midGuesses 컬렉션(가입한 사람 수만큼)과 배정·명단(다른 패널과 같은 구독). "운영 자료 불러오기"를 눌렀을 때만(AdminFull).
 // 패널 제목에 "주차"를 넣지 않는다(E2E가 "주차" 패널을 제목으로 찾는다).
+// 단서 바로잡기 기록(사용자가 정함, 12/1: 거짓으로 적은 단서를 지금이라도 솔직하게 고칠 기회. 보안 규칙 20261201, lib/clueFix.js).
+// 마니또가 공개된 단서를 칸마다 한 번 바로잡으면 그 단서 문서에 prev(처음 공개된 답)·fixedAt이 남는다. 바로잡은 문서만 읽는다(보통 몇 건).
+// 누가 누구의 마니또인지 드러나므로 사람별 목록은 눌러야 보인다.
+function ClueFixLog() {
+  const { config } = useApp();
+  const roster = useFullRoster();
+  const assignments = useColl("assignments");
+  const [list, setList] = useState(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => onSnapshot(query(collection(db, "clues"), where("fixedAt", ">", new Date(0))),
+    (s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.idx < CLUE_COUNT)), () => setList([])), []);
+  if (!roster || !assignments || !list) return null;
+  const nameOfPid = (pid) => roster.find((r) => r.pid === pid)?.name || "(알 수 없음)";
+  const giverOf = Object.fromEntries(Object.entries(assignments).map(([g, a]) => [a.receiverPid, g]));
+  const rows = list
+    .filter((c) => (c.ver ?? 0) === (config.assignVer ?? 0))
+    .sort((a, b) => (b.fixedAt?.seconds || 0) - (a.fixedAt?.seconds || 0));
+  const when = (t) => (t?.toDate ? t.toDate().toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+  return (
+    <Panel title={`단서 바로잡기 기록 (${rows.length}건)`}>
+      <p className="small">
+        마니또가 이미 공개된 단서를 사실대로 바로잡은 칸이에요. 미션 진행·최종 지목 단계에 칸마다 한 번만 할 수 있고(내 프로필 탭 "사실과 다르면 바로잡기"),
+        바로잡으면 대상에게 "내 마니또가 단서를 바로잡았어요" 팝업이 뜨고 추리 보드에 바뀐 답과 처음 공개된 답이 같이 보여요.
+        아직 공개되지 않은 칸은 지금처럼 그냥 고치면 되고 알림도 없어요.
+      </p>
+      {rows.length > 0 && <button type="button" className="text-btn" onClick={() => setShown(!shown)}>{shown ? "사람별 목록 접기" : "사람별 보기 (누가 누구의 마니또인지 보여요)"}</button>}
+      {shown && (
+        <ul className="plain small">
+          {rows.map((c) => (
+            <li key={c.id}>
+              {nameOfPid(giverOf[c.receiverPid])} → {nameOfPid(c.receiverPid)} · {c.idx + 1}번 {PROFILE_QUESTIONS[c.idx]?.q}: "{c.prev ?? ""}" → "{c.answer}" <span className="muted">({when(c.fixedAt)})</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 function MidGuesses() {
   const { config } = useApp();
   const roster = useFullRoster();
@@ -2481,7 +2636,8 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     cluesDone: cluesDoneSet(assignments, clues, assignVer ?? 0),
     // 수호천사: 연결(받는 사람 → 수호천사)과 수호천사 미션(받는 사람이 확인한 것만 센다)
     angels: Object.fromEntries(Object.entries(angels).map(([r, a]) => [r, a.angelPid])),
-    angelGifts: Object.values(angelGifts).map((g) => ({ receiverPid: g.receiverPid, k: g.k, confirmed: Boolean(g.confirmed) })),
+    // 확인은 대상이 미션마다 직접 표시한 것만(angels.js angelGiftStatus)
+    angelGifts: angelGiftStatus(Object.values(angelGifts)).map((g) => ({ receiverPid: g.receiverPid, k: g.k, confirmed: g.counted })),
   });
   // 송년회 발표용 자료(응모권과 무관)
   const finalGuess = Object.fromEntries(Object.entries(guesses).map(([r, g]) => [r, g.guessPid]));
@@ -2520,14 +2676,14 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     reviews: feedList.length,
     likes: feedList.reduce((s, f) => s + (f.likes || 0), 0),
     toManito: Object.keys(toManito).length,
-    angelMissions: Object.values(angelGifts).filter((g) => g.confirmed).length,
+    angelMissions: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.counted).length,
     correct: Object.entries(finalGuess).filter(([r, g]) => assignMap[g] === r).length,
     guessed: Object.keys(finalGuess).length,
   };
   // 송년회 "숨은 수호천사" 장면: 확인된 미션이 1건 이상인 연결. order = 몇 번째로 지원했는지(먼저 지원한 순서대로 연결했음을 보이려고)
   const volunteerOrder = Object.fromEntries(angelQueue(angelVolunteers, people).map((v) => [v.pid, v.order]));
   const angelList = Object.entries(angels).map(([receiverPid, a]) => ({
-    angelPid: a.angelPid, receiverPid, done: Object.values(angelGifts).filter((g) => g.receiverPid === receiverPid && g.confirmed).length,
+    angelPid: a.angelPid, receiverPid, done: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.receiverPid === receiverPid && g.counted).length,
     ...(volunteerOrder[a.angelPid] ? { order: volunteerOrder[a.angelPid] } : {}),
   })).filter((x) => x.done > 0);
   // 송년회 칭호 4개(응모권과 무관, titles.js)와 황금 카드 커피 쿠폰 당첨자(운영 화면 "황금 카드 추첨"의 기록 meta/goldDraw에서 옮김).

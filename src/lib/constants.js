@@ -48,6 +48,9 @@ export const DROP_TIP_SHORT = "실물 미션도 어렵지 않아요. 사무실�
 // 완료한 주차에 "쪽지 더 보내기"로 보낼 수 있는 추가 쪽지 수(주차마다). 3일 연속 쪽지 카드를 할 수 있게 둔 것이라 넉넉히 잡았다.
 // firestore.rules에도 같은 숫자(5)가 적혀 있다(giverMissions.notes와 쪽지 문서 ID 순번으로 센다). 바꾸면 규칙도 같이 고칠 것 — npm test가 같은지 확인한다.
 export const EXTRA_NOTES_MAX = 5;
+// 마니또 쪽지 글자 수(완료 알림·칭찬·추가 쪽지·완료 전 쪽지, 수호천사 미션 쪽지). 사용자가 정함, 12/1: "스포츠 실황 중계 카드 같은 건 글자 수 제한이 너무 적다"
+// (500 → 2000). firestore.rules의 deliveries·angelGifts message 길이와 같아야 한다 — npm test가 확인한다.
+export const NOTE_MAX = 2000;
 
 // 행사 일정(참여자 화면 "이번 주 할 일"과 규칙 탭에 보인다). 바꾸면 화면에 바로 반영된다.
 // 주차를 올리고 단서를 공개하는 것은 운영자가 그날 운영 탭에서 직접 누른다(자동으로 바뀌지 않음).
@@ -122,7 +125,7 @@ export const MAIL_LINK = "@mail";
 
 // 게시돼 있어야 하는 보안 규칙 버전. firestore.rules의 rulesVersion과 같아야 한다.
 // 규칙에서 화면이 쓰는 경로·값의 모양을 바꿀 때 양쪽을 같이 올린다. 운영 화면이 이 값으로 "콘솔의 규칙이 예전 것"인지 확인해 알려 준다.
-export const RULES_VERSION = "20261130";
+export const RULES_VERSION = "20261203";
 // 마니또에게 한마디: 주차마다 보낼 수 있는 수(사용자가 정함, 11/27: "이번 주 한마디를 다 써서 선물 여부를 알릴 수가 없다" —
 // 마니또 카페 주문·받았다는 인사·찔러보기를 한 번에 다 할 수 없어서 1번 → 3번). firestore.rules의 toManito 문서 ID(_2·_3)와 같아야 한다(npm test).
 export const TO_MANITO_MAX = 3;
@@ -146,6 +149,8 @@ export const TO_MANITO_MAX = 3;
 //   그 주에 황금 카드를 해서 대상이 "카드와 같아요"로 인증한 마니또 중 매주 추첨으로 커피 쿠폰(config/prizes.js GOLD_DRAW, lib/gold.js).
 //   일반 도전 카드 두 장에는 나오지 않고 "황금 카드"를 고르면 따로 두 장(돈이 드는 것 + 안 드는 것)이 나온다(lib/cards.js goldDeal).
 //   remoteOnly: 다른 근무지 대상에게만 나오는 황금 카드. name: 규칙 탭에 적는 짧은 이름(새 카드·황금 카드).
+// until: 이 주차까지만 나오는 카드(사용자가 정함, 12/1: "방탈출 3주차에서 빼줘"). 목록에서 지우지 않는다 —
+//   이미 고른 사람의 카드를 cardLevel이 글·번호로 확인하므로(지우면 카드 추가분이 0이 된다). 두 장 뽑기(lib/cards.js)에서만 빠진다.
 export const MISSION_CARDS = {
   easy: [
     { id: "e1", remote: true, text: "사이트 쪽지로 오늘 하루 응원 메시지 보내기" },
@@ -171,7 +176,7 @@ export const MISSION_CARDS = {
     { id: "n9", remote: true, text: "대상의 장점 3가지를 찾아 쪽지로 보내기" },
     { id: "n10", remote: true, text: "대상에게 어울리는 멋진 별명을 지어 이유와 함께 쪽지로 보내기" },
     // 2주차 새 카드
-    { id: "n11", name: "방탈출 쪽지", from: 2, remote: true, text: "수수께끼 3개를 풀면 응원 문구가 완성되는 방탈출 쪽지 보내기" },
+    { id: "n11", name: "방탈출 쪽지", from: 2, until: 2, remote: true, text: "수수께끼 3개를 풀면 응원 문구가 완성되는 방탈출 쪽지 보내기" },
     { id: "n12", name: "비밀 지령", from: 2, remote: true, text: "대상에게 오늘 하루 '비밀 지령' 쪽지 보내기 (예: 오후 3시에 기지개 켜기처럼 남에게 티 안 나는 것. 성공했는지는 '마니또에게 한마디'로 보고받기)" },
     { id: "n13", name: "실황 중계", from: 2, remote: true, text: "대상의 하루를 스포츠 실황 중계처럼 쓴 쪽지 보내기 (출근부터 퇴근까지, 과장 환영)" },
   ],

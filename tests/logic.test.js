@@ -505,6 +505,23 @@ test("2주차 새 카드: 1주차에는 안 나오고, 2·3주차 쉬움·보통
   // 2주차에 새 카드를 했으면 3주차에는 다른 새 카드(보통은 3장이라 남아 있다)
   const w2 = dealCards("p1", 2, "normal").find((c) => isNewCard(c));
   assert.ok(dealCards("p1", 3, "normal", false, [w2.id]).every((c) => c.id !== w2.id));
+  // 방탈출 쪽지(n11)는 2주차까지만(12/1: 3주차에서 뺌). 2주차에는 그대로 나오고, 3주차 두 장에는 어떤 경우에도 안 나온다.
+  //   목록에는 남아 있어 2주차에 고른 카드의 난이도 확인(cardLevel)은 그대로다
+  const n11 = MISSION_CARDS.normal.find((c) => c.id === "n11");
+  assert.equal(n11.until, 2);
+  assert.equal(cardLevel({ cardId: "n11", level: "normal", text: n11.text }), "normal", "2주차에 고른 방탈출 쪽지는 그대로 보통으로 센다");
+  let sawW2 = 0;
+  for (let i = 1; i <= 54; i++) {
+    for (const remote of [false, true]) {
+      if (dealCards(`p${i}`, 2, "normal", remote).some((c) => c.id === "n11")) sawW2++;
+      for (const taken of [[], ["n12"], ["n13"], ["n1"], ["n12", "n1"]]) {
+        const w3 = dealCards(`p${i}`, 3, "normal", remote, taken);
+        assert.equal(w3.length, DEAL_COUNT);
+        assert.ok(w3.every((c) => c.id !== "n11"), `p${i} 3주차 보통에 방탈출 쪽지가 없다 (${w3.map((c) => c.id)})`);
+      }
+    }
+  }
+  assert.ok(sawW2 > 0, "2주차에는 방탈출 쪽지가 그대로 나온다");
   // 1주차에 나오는 두 장은 새 카드를 넣기 전과 같다(1주차는 11/24 12:00까지 열려 있다) — 새 카드가 목록에 없으므로 섞는 대상이 같다
   assert.equal(dealCards("p1", 1, "easy").length, 2);
   void goldDeal;
@@ -1008,26 +1025,58 @@ test("수호천사 연결: 먼저 지원한 순서대로, 본인·그 사람의 
   const volunteers = { F: { active: true, at: at(10) }, E: { active: true, at: at(20) }, A: { active: true, at: at(30) }, B: { active: true, at: at(40) }, C: { active: true, at: at(50) } };
   const m = matchAngels({ rows, volunteers, week: 2, people: angelPeople });
   // F·E는 가장 먼저 지원했지만 자기 1주차 미션을 안 해서 건너뛴다. A는 받는 사람 본인이라 A에게는 못 붙고 다음 차례(F)에게 간다
-  assert.deepEqual(m, [{ receiverPid: "A", angelPid: "B", order: 4 }, { receiverPid: "F", angelPid: "A", order: 3 }]);
+  assert.deepEqual(m, [{ receiverPid: "A", angelPid: "B", order: 4, samePart: false }, { receiverPid: "F", angelPid: "A", order: 3, samePart: false }]);
   // E가 뒤늦게 1주차 미션을 하면(F는 받았으니 대상에서 빠지고) 그때부터 E도 연결될 수 있다
   const late = angelRows({ A: [1], B: [1], C: [1], D: [1], E: [1] });
-  assert.deepEqual(matchAngels({ rows: late, volunteers, week: 2, people: angelPeople }), [{ receiverPid: "A", angelPid: "E", order: 2 }]);
+  assert.deepEqual(matchAngels({ rows: late, volunteers, week: 2, people: angelPeople }), [{ receiverPid: "A", angelPid: "E", order: 2, samePart: false }]);
   // 그 사람의 마니또는 수호천사가 될 수 없다: A의 마니또 F가 자기 미션을 했더라도(그러면 A는 받았으니 대상이 아니다) — 대상 C로 확인
   const rowsC = angelRows({ A: [1], C: [1], D: [1], E: [1], F: [1] }); // B가 안 해서 C가 받은 게 없다
   const onlyB = matchAngels({ rows: rowsC, volunteers: { B: { active: true, at: at(1) } }, week: 2, people: angelPeople });
   assert.deepEqual(onlyB, [], "B는 자기 미션도 안 했고, C의 마니또이기도 하다");
   // 한 사람에게 한 명씩: 이미 연결된 지원자는 다시 쓰지 않고, 이미 수호천사가 있는 사람은 대상이 아니다
   const again = matchAngels({ rows, volunteers, week: 2, people: angelPeople, angels: { A: { angelPid: "B" } } });
-  assert.deepEqual(again, [{ receiverPid: "F", angelPid: "A", order: 3 }]);
+  assert.deepEqual(again, [{ receiverPid: "F", angelPid: "A", order: 3, samePart: false }]);
   // 운영자가 "다음 순번으로" 넘긴 짝은 다시 붙지 않는다
   const skipped = matchAngels({ rows, volunteers, week: 2, people: angelPeople, skips: { A: ["B"] } });
-  assert.deepEqual(skipped, [{ receiverPid: "A", angelPid: "C", order: 5 }, { receiverPid: "F", angelPid: "A", order: 3 }]);
+  assert.deepEqual(skipped, [{ receiverPid: "A", angelPid: "C", order: 5, samePart: false }, { receiverPid: "F", angelPid: "A", order: 3, samePart: false }]);
   // 3주차: 1·2주차를 모두 한 지원자만
   const w3 = angelRows({ A: [1], B: [1, 2], C: [1, 2], D: [1, 2] });
   assert.deepEqual(matchAngels({ rows: w3, volunteers, week: 3, people: angelPeople }).map((x) => x.angelPid), ["B", "C"], "A는 2주차를 안 해서 건너뛴다");
   // 운영 화면 표시: 순서와 상태
   assert.deepEqual(angelQueueStatus({ rows, volunteers, week: 2, people: angelPeople, angels: { A: { angelPid: "B" } } }).map((v) => `${v.order}${v.pid}:${v.state}`),
     ["1F:own", "2E:own", "3A:waiting", "4B:linked", "5C:waiting"]);
+});
+
+test("수호천사 연결: 받는 사람과 다른 파트인 지원자를 먼저, 같은 파트는 남은 사람에게만(12/1)", () => {
+  // 2주차, 1주차를 한 마니또: A, B, C, D → 받은 게 없는 사람은 A, F
+  const rows = angelRows({ A: [1], B: [1], C: [1], D: [1] });
+  const parts = (map) => angelPeople.map((p) => ({ ...p, part: map[p.pid] }));
+  const ring = parts({ A: "가파트", B: "나파트", C: "가파트", D: "나파트", E: "가파트", F: "나파트" });
+  const vol = (list) => Object.fromEntries(list.map((pid, i) => [pid, { active: true, at: at(10 * (i + 1)) }]));
+  // 예전에는 A ← C(같은 파트), F ← B(같은 파트)였다. 이제는 둘 다 다른 파트로 바꿔 붙인다
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C", "B"]), week: 2, people: ring }),
+    [{ receiverPid: "A", angelPid: "B", order: 2, samePart: false }, { receiverPid: "F", angelPid: "C", order: 1, samePart: false }]);
+  // 같은 파트 지원자는 순서가 빨라도 일단 건너뛴다: A에게 다른 파트(D, 2번째)가 있으면 C(1번째, 같은 파트)는 남는다
+  const fHas = { F: { angelPid: "Z" } };
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C", "D"]), week: 2, people: ring, angels: fHas }),
+    [{ receiverPid: "A", angelPid: "D", order: 2, samePart: false }]);
+  // 다른 파트 지원자가 없으면 같은 파트라도 붙인다(띄어쓰기·대소문자만 다른 파트 이름은 같은 파트)
+  const loose = parts({ A: "Ga 파트", C: "ga파트" });
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C"]), week: 2, people: loose, angels: fHas }),
+    [{ receiverPid: "A", angelPid: "C", order: 1, samePart: true }]);
+  // 파트가 비어 있으면 다른 파트로 본다
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C"]), week: 2, people: parts({ A: "가파트" }), angels: fHas }),
+    [{ receiverPid: "A", angelPid: "C", order: 1, samePart: false }]);
+  // 앞 사람이 고른 자리를 옮겨서라도 다른 파트 짝을 늘린다: B(다파트)는 A·F 둘 다 되고 D(나파트)는 A만 다른 파트
+  //   앞에서부터 그냥 붙이면 A ← B, F ← D(같은 파트)가 되지만, B를 F로 옮기면 둘 다 다른 파트
+  const three = parts({ A: "가파트", B: "다파트", D: "나파트", F: "나파트" });
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["B", "D"]), week: 2, people: three }),
+    [{ receiverPid: "A", angelPid: "D", order: 2, samePart: false }, { receiverPid: "F", angelPid: "B", order: 1, samePart: false }]);
+  // 먼저 지원한 사람이 붙을 수 있으면 뒤 사람보다 먼저 붙는다: 받는 사람이 한 명(A)이고 다른 파트 지원자가 둘이면 앞 사람
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["D", "B"]), week: 2, people: three, angels: fHas }).map((x) => x.angelPid), ["D"]);
+  // 본인·그 사람의 마니또·넘긴 짝·자기 미션을 안 한 지원자는 2단계(같은 파트)에서도 건너뛴다
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["C"]), week: 2, people: ring, angels: fHas, skips: { A: ["C"] } }), []);
+  assert.deepEqual(matchAngels({ rows, volunteers: vol(["E"]), week: 2, people: ring, angels: fHas }), [], "E는 자기 1주차를 안 했다");
 });
 
 test("보안 규칙의 추첨 칸 이름이 상품 설정과 같고, 카드 번호가 규칙의 난이도 표기와 맞는다", () => {
@@ -1682,6 +1731,18 @@ test("모두의 미션 진행: 완료율만 적고 보인다(인원 수 없음),
   assert.deepEqual(progressPercents(54, { 1: 49, 2: 13 }), { 1: 91, 2: 24 });
   assert.deepEqual(progressPercents(3, { 1: 5 }), { 1: 100 }, "100%를 넘지 않게");
   assert.deepEqual(progressPercents(0, { 1: 0 }), {}, "가입한 사람이 없으면 적지 않음");
+  // 중도 이탈자는 빠진 주차부터 분모·분자에서 뺀다(12/1: "2주차 미션 완료율 100퍼센트 아니야")
+  const { activeInWeek, activePercents } = await import("../src/lib/progress.js");
+  const items = [{ left: "y", giver: "x", receiver: "z", fromSlot: 2 }];
+  assert.equal(activeInWeek({ pid: "y", uid: "u", dropout: true }, 1, items), true, "빠지기 전 주차는 참여 중");
+  assert.equal(activeInWeek({ pid: "y", uid: "u", dropout: true }, 2, items), false, "빠진 주차부터는 아님");
+  assert.equal(activeInWeek({ pid: "q", uid: "u", dropout: true }, 1, items), false, "기록 없이 중도 이탈 표시만 있으면 모든 주차에서 뺀다");
+  assert.equal(activeInWeek({ pid: "a", uid: null }, 1, items), false, "가입 안 한 사람");
+  // 실제 2주차 모양: 가입 51명 중 1명이 2주차부터 빠졌고(1주차는 완료), 1주차 완료 50·2주차 완료 50(나머지 전원)
+  const pc = activePercents({ joined: 51, done: { 1: 50, 2: 50, 3: 7 }, drops: [{ pid: "y", uid: "u", dropout: true }], missions: { y: { done: { 1: true } } }, items });
+  assert.deepEqual(pc, { 1: 98, 2: 100, 3: 14 }, "1주차 50/51, 2주차 50/50, 3주차 7/50");
+  const pq = activePercents({ joined: 4, done: { 1: 2 }, drops: [{ pid: "q", uid: "u", dropout: true }], missions: { q: { done: { 1: true } } }, items: [] });
+  assert.deepEqual(pq, { 1: 33 }, "기록 없는 중도 이탈자가 1주차를 완료했어도 분자·분모에서 같이 뺀다(1 ÷ 3)");
   const at = { toDate: () => new Date(2026, 10, 24, 14, 5) };
   const v = progressView({ v: 2, weeks: { 1: 91, 2: 24 }, at }, 2);
   assert.deepEqual({ ...v, at: v.at.getMinutes() }, { week: 2, pct: 24, past: [{ week: 1, pct: 91 }], at: 5 });
@@ -1724,6 +1785,18 @@ test("운영 화면 매주 남긴 마니또 추측: 주차마다 남긴 사람·
   assert.deepEqual(midGuessStats({ midGuesses, assignments, roster, week: 1 }).summary.map((x) => x.week), [1], "열린 주차까지만");
 });
 
+// 수호천사 미션 확인(12/4 사용자가 정함: "수호천사가 1번을 안 했을 수도 있잖아? 수호천사가 보낸 게 맞다고 확실히 표시하게")
+import { angelGiftStatus } from "../src/lib/angels.js";
+test("수호천사: 대상이 미션마다 직접 표시한 것만 확인(다른 미션의 답장으로 딸려 확인되지 않는다)", () => {
+  const a = angelGiftStatus([
+    { receiverPid: "r", k: 1, createdAt: "2026-11-24T07:19:28.560Z" },
+    { receiverPid: "r", k: 2, createdAt: "2026-11-25T12:43:26.950Z", confirmed: true, confirmedAt: "2026-11-26T00:31:29.569Z", review: "고마워요 잘 받았어요" },
+    null,
+  ]);
+  assert.deepEqual(a.map((g) => [g.k, g.counted]), [[1, false], [2, true]], "2번에만 표시했으면 1번은 확인 전");
+  assert.equal(angelGiftStatus([{ receiverPid: "r", k: 1, confirmed: "yes" }])[0].counted, false, "true가 아닌 값은 확인이 아니다");
+});
+
 // 부서 공지용 결산 숫자(tools/report/compute.js): 사이트와 같은 식, 이름·짝은 결과에 없음
 import { computeReport, maxTicketsIfMissed } from "../tools/report/compute.js";
 test("결산 문구: 놓친 주차가 있어도 모을 수 있는 최대 응모권", () => {
@@ -1760,8 +1833,8 @@ test("결산 숫자: 완료율은 사이트 식, 인증·쪽지·공감·후기�
     midGuesses: { b: { guesses: { 1: "a" } }, c: { guesses: { 1: "a" } } },
   } };
   const r = computeReport(backup, { week: 1 });
-  assert.equal(r.completion, 50, "완료 2 ÷ 가입 4(uid 있는 사람, 사이트 progressPercents와 같음)");
-  assert.equal(r.nextCompletion, 25, "2주차 지금까지 1 ÷ 4");
+  assert.equal(r.completion, 67, "완료 2 ÷ 참여 중인 가입자 3(uid 있고 중도 이탈 아님 — 사이트 activePercents와 같음)");
+  assert.equal(r.nextCompletion, 33, "2주차 지금까지 1 ÷ 3");
   assert.equal(r.verifiedPct, 50, "완료한 a·b 중 대상 b만 인증(c의 인증은 무효)");
   assert.equal(r.notes, 2, "가린 쪽지·빈 쪽지·다른 주차 제외");
   assert.equal(r.likes, 8, "가린 글·무효 글·다음 주차 글 제외");
@@ -1774,6 +1847,49 @@ test("결산 숫자: 완료율은 사이트 식, 인증·쪽지·공감·후기�
   const out = JSON.stringify(r);
   for (const n of ["가나", "다라", "마바", "사아", "자차", "ua", "P1"]) assert.ok(!out.includes(n), `결과에 ${n} 없음`);
   assert.equal(computeReport(backup, { week: 3 }).nextCompletion, null, "3주차 다음은 없음");
+  // 2주차 결산: 그 주차 후기만(1주차 결산의 후기가 다시 나오지 않게)
+  const r2 = computeReport(backup, { week: 2 });
+  assert.equal(r2.likes, 7, "2주차 글의 공감만");
+  assert.deepEqual(r2.topReviews, [{ text: "2주차 후기", likes: 7 }]);
+  assert.deepEqual(r2.gold, { drawn: false, nextCount: 5 }, "2주차 추첨 전, 3주차는 5명");
+});
+test("결산 숫자: 중도 이탈로 이어 붙인 짝은 그 주차의 짝으로 인증을 센다, 황금 카드 남은 자리는 다음 주로", () => {
+  // 원래 원 a → b → c → a. b가 2주차부터 빠져 a가 c를 맡는다(지금 짝 a → c → a)
+  const backup = { collections: {
+    roster: { a: { uid: "ua" }, b: { uid: "ub", dropout: true }, c: { uid: "uc" } },
+    assignments: { a: { receiverPid: "c" }, c: { receiverPid: "a" } },
+    meta: { handover: { items: [{ left: "b", giver: "a", receiver: "c", fromSlot: 2, at: 1 }] },
+      goldDraw: { weeks: { 2: { winners: ["WINNER1", "WINNER2"] } } } },
+    giverMissions: { a: { done: { 1: true, 2: true } }, c: { done: { 1: true } } },
+    redemptions: { K1: { receiverPid: "b", slot: 1 }, K2: { receiverPid: "c", slot: 2 } },
+  } };
+  assert.equal(computeReport(backup, { week: 1 }).verifiedPct, 50, "1주차 a의 대상은 b(인증함), c의 대상 a는 인증 안 함");
+  assert.equal(computeReport(backup, { week: 1 }).completion, 67, "1주차는 b도 참여 중: 완료 a·c 2 ÷ 3");
+  assert.equal(computeReport(backup, { week: 2 }).completion, 50, "2주차부터 b는 빠짐: 완료 a 1 ÷ 참여 중 a·c 2(b까지 세면 33%)");
+  const r2 = computeReport(backup, { week: 2 });
+  assert.equal(r2.verifiedPct, 100, "2주차 a의 대상은 c(인증함)");
+  assert.deepEqual(r2.gold, { drawn: true, nextCount: 8 }, "2주차에 2명만 뽑혀 남은 3자리가 3주차로");
+  assert.ok(!JSON.stringify(r2).includes("WINNER"), "당첨자는 결과에 없음");
+});
+test("결산 그림·메일(2주차): 3주차 소식과 달라진 점, 이름·파트 이야기 없음", async () => {
+  const { mailText, renderHtml, CHANGES_AFTER } = await import("../tools/report/report.mjs");
+  const { NOTE_MAX: noteMax, TO_MANITO_MAX: toMax } = await import("../src/lib/constants.js");
+  const d = { week: 2, completion: 70, nextCompletion: 10, verifiedPct: 80, notes: 40, likes: 30, levelMix: { easy: 20, normal: 40, hard: 40, praise: 0 },
+    howMix: { real: 60, site: 40 }, goldPct: 15, popular: [], guessPct: 50, guessCorrect: 0, topReviews: [], gold: { drawn: true, nextCount: 5 } };
+  const mail = mailText(d);
+  const html = renderHtml(d);
+  for (const t of [mail, html]) {
+    assert.ok(t.includes("3주차"), "3주차 소식");
+    assert.ok(t.includes(noteMax.toLocaleString()), "쪽지 글자 수는 constants에서");
+    assert.ok(t.includes(`주마다 ${toMax}번`), "한마디 횟수는 constants에서");
+    assert.ok(t.includes("12/8(화) 11:00") && t.includes("12/8(화) 12:00"), "3주차 마감과 최종 지목 시작");
+    assert.ok(t.includes("불이익을 받을 수 있어요") && t.includes("불이익은 없어요"), "단서는 불이익 경고, 한마디는 불이익 없음");
+    assert.ok(!t.includes("사실과 다르게 답해도"), "사용자가 정함 12/1: 단정 짓지 않는다");
+    assert.ok(!/같은 파트|다른 파트/.test(t), "참여자에게 파트 이야기를 하지 않는다");
+    assert.ok(!t.includes("맞혔어요"), "맞힌 사람이 0명이면 적지 않는다");
+  }
+  assert.ok(!CHANGES_AFTER[2]().some((c) => /2주차까지만|팝업/.test(c.title)), "방탈출 쪽지·팝업 고친 것은 알리지 않는다(사용자가 정함 12/1)");
+  assert.equal(CHANGES_AFTER[1], undefined, "1주차 결산(11/26)은 예전 그대로");
 });
 
 // 중도 이탈로 짝 이어 붙이기(lib/handover.js, tools/handover): X → Y → Z에서 Y가 빠지고 X가 2주차부터 Z를 맡는다
@@ -2232,4 +2348,62 @@ test("나의 3주 결산: 추리 기록과 들켰을까(중도 이탈로 짝이 
   assert.equal(caughtView({ finalGuess: "me", myPid: "me", noticed: 1, notice: { kind: "giver", fromSlot: 2 } }).since, 2, "이어 받기 전 주차에는 내가 정답이 아니었다");
   assert.deepEqual(caughtView({ finalGuess: "other", myPid: "me", ticket: { hidden: 2 } }), { caught: false, guessed: true, since: null, hidden: 2 });
   assert.equal(caughtView({ finalGuess: null, myPid: "me" }).guessed, false);
+});
+
+import { canFixClue, clueFixText, fixStamp, fixedSlots } from "../src/lib/clueFix.js";
+import { BACKUP_COLLECTIONS as BACKUP_COLS } from "../src/lib/backup.js";
+
+test("단서 바로잡기: 버튼을 보일 칸, 알림의 칸·시각, 팝업 글(이름·파트 없음)", () => {
+  const P = PHASE;
+  // 공개됐고, 답이 있고, 아직 안 바로잡았고, 미션 진행·최종 지목 단계일 때만
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "답", fixed: {} }), true);
+  assert.equal(canFixClue({ phase: P.GUESSING, released: 6, idx: 5, saved: "답", fixed: {} }), true);
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 4, saved: "답" }), false, "안 공개된 칸은 그냥 고친다");
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "  " }), false, "빈 칸은 늦게 채우기");
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "답", fixed: { 1: true } }), false, "한 번만");
+  assert.equal(canFixClue({ phase: P.RUNNING, released: 4, idx: 1, saved: "답", fixed: { "1": true } }), false);
+  assert.equal(canFixClue({ phase: P.CLOSED, released: 6, idx: 1, saved: "답" }), false, "마감 뒤에는 안 된다");
+  assert.equal(canFixClue({ phase: P.SETUP, released: 0, idx: 0, saved: "답" }), false);
+  // 알림 문서
+  const fix = { last: 3, slots: { 0: true, 3: true, 9: true, 2: false }, at: { seconds: 100, nanoseconds: 5e6 } };
+  assert.deepEqual(fixedSlots(fix, 4), [0, 3], "공개된 칸·true만, 작은 순");
+  assert.deepEqual(fixedSlots(fix, 2), [0]);
+  assert.deepEqual(fixedSlots(null, 6), []);
+  assert.equal(fixStamp(fix), 100005);
+  assert.equal(fixStamp({ at: { toMillis: () => 42 } }), 42);
+  assert.equal(fixStamp({}), 0);
+  const t = clueFixText(fix, 6);
+  assert.equal(t.title, "내 마니또가 단서를 바로잡았어요");
+  assert.deepEqual(t.items, [`1번 · ${PROFILE_QUESTIONS[0].q}`, `4번 · ${PROFILE_QUESTIONS[3].q} (이번에 바뀜)`]);
+  assert.equal(t.go, "detective");
+  const all = [t.kicker, t.title, t.lead, t.note, ...t.items].join(" ");
+  assert.ok(!/파트|p\d{3}/.test(all), "팝업에 파트·사람 번호를 쓰지 않는다");
+  // 새 컬렉션은 백업에도
+  assert.ok(BACKUP_COLS.includes("clueFixes"));
+});
+
+import { CLUE_FIX_ANNOUNCE_ID, clueFixAnnounceText } from "../src/lib/clueFix.js";
+test("단서 바로잡기 안내(모든 참여자): 바로잡을 수 있다 + 공개될 때 사실과 다르면 불이익, 최종 지목 단계에는 '되도록 그 전에'를 뺀다", () => {
+  assert.equal(CLUE_FIX_ANNOUNCE_ID, "cluefix-2", "내용을 바꿔 이미 본 사람에게도 한 번 더(한마디 얼버무리기 추가)");
+  const run = clueFixAnnounceText(PHASE.RUNNING);
+  const txt = (t) => t.items.map((x) => `${x.label}: ${x.text}`);
+  assert.match(run.warn, /불이익/);
+  assert.equal(run.go, "profile");
+  assert.ok(txt(run).some((x) => x.includes("되도록 12/8(화) 12:00 최종 지목 시작 전에")), txt(run).join(" / "));
+  const guess = clueFixAnnounceText(PHASE.GUESSING);
+  assert.ok(!txt(guess).some((x) => x.includes("되도록")), "최종 지목이 시작된 뒤에는 그 전에 고치라는 말을 뺀다");
+  assert.ok(txt(guess).some((x) => x.includes("최종 지목이 끝나기 전까지")));
+  // 마니또에게 한마디: 정체를 바로 묻는 질문에는 얼버무려도 불이익 없음 — "사실과 다르게 답해도 된다"고 단정하지 않는다(12/1)
+  const hm = run.items.find((x) => x.label === "마니또에게 한마디");
+  assert.ok(hm && hm.text.includes("불이익은 없어요") && !hm.text.includes("사실과 다르게 답해도"), hm?.text);
+  assert.match(run.again, /다시 보기/);
+});
+
+import { NOTE_MAX } from "../src/lib/constants.js";
+test("보안 규칙의 쪽지 글자 수(deliveries·angelGifts message)가 NOTE_MAX와 같다", () => {
+  const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const limits = [...rules.matchAll(/shortStr\(request\.resource\.data\.message, (\d+)\)/g)].map((m) => Number(m[1]));
+  assert.equal(limits.length, 2, "deliveries와 angelGifts 두 곳");
+  limits.forEach((n) => assert.equal(n, NOTE_MAX));
+  assert.equal(NOTE_MAX, 2000);
 });

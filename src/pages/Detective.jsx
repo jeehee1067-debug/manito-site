@@ -3,6 +3,8 @@ import {
   arrayRemove, arrayUnion, collection, doc, getDoc, increment, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase.js";
+import { fixStamp, fixedSlots } from "../lib/clueFix.js";
+import { angelGiftStatus } from "../lib/angels.js";
 import { forgetFeed } from "../lib/feedCache.js";
 import { useApp } from "../App.jsx";
 import { Avatar, Dialogue, Giver, HowTag, Panel, RoleNote } from "../ui.jsx";
@@ -132,38 +134,67 @@ function Inbox({ myPid, items, onUseCode }) {
 }
 
 // 수호천사가 보낸 것: 마니또가 미션을 안 해서 운영진이 연결한 지원자가 대신 챙겨 준 것. 누구인지는 송년회에서 공개된다.
-// "받았어요"로 확인하면 나는 인증 입력 응모권, 수호천사는 수호천사 응모권을 받는다(한 번만, 미션 진행 단계에만).
+// 확인은 **미션마다 대상이 "수호천사에게 받은 게 맞아요"라고 직접 체크한 것만**(사용자가 정함, 12/4: "수호천사가 1번을 안 했을 수도 있잖아?
+// 수호천사가 보낸 게 맞다고 확실히 표시하게" — 수호천사가 알리기만 하고 안 한 미션이 딸려 확인되지 않게). 답장은 한 번만 쓰면 체크한 미션 모두에 남는다.
+// 이미 답장을 보낸 적이 있으면 답장 칸을 비워 둬도 된다(앞에서 보낸 답장을 그대로 쓴다 — 보안 규칙은 미션마다 후기 10자 이상).
+// 답장은 그 미션 문서에 남아 수호천사 화면에 바로 보이고, 나는 인증 입력 응모권, 수호천사는 수호천사 응모권을 받는다.
+// "마니또에게 한마디"는 내 원래 마니또에게 가므로, 여기서 수호천사에게 가는 답장이라는 것을 분명히 적는다.
 function AngelInbox() {
   const { angelInbox, config } = useApp();
-  const [review, setReview] = useState({});
+  const [picked, setPicked] = useState({});
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if (!angelInbox.length) return null;
+  const list = angelGiftStatus(angelInbox);
   const running = config.phase === PHASE.RUNNING || config.phase === PHASE.GUESSING; // 확인은 최종 지목 단계가 끝날 때까지
-  async function confirm(g) {
-    const text = (review[g.id] || "").trim();
-    if (text.length < 10) return setError("후기를 10자 이상 써 주세요.");
+  const pending = list.filter((g) => !g.counted);
+  const lastReply = [...list].reverse().find((g) => g.counted && g.review)?.review || "";
+  const chosen = pending.filter((g) => picked[g.id]);
+  async function confirm() {
+    if (chosen.length === 0) return setError("수호천사에게 실제로 받은 것에 체크해 주세요.");
+    const reply = text.trim() || lastReply;
+    if (reply.trim().length < 10) return setError("수호천사에게 보낼 답장을 10자 이상 써 주세요.");
+    setBusy(true);
     setError("");
-    await updateDoc(doc(db, "angelGifts", g.id), { confirmed: true, review: text, confirmedAt: serverTimestamp() })
-      .catch(() => setError("확인하지 못했어요. 확인은 최종 지목이 마감되기 전까지 할 수 있어요."));
+    try {
+      const batch = writeBatch(db);
+      for (const g of chosen) batch.update(doc(db, "angelGifts", g.id), { confirmed: true, review: reply, confirmedAt: serverTimestamp() });
+      await batch.commit();
+      setText(""); setPicked({});
+    } catch {
+      setError("표시하지 못했어요. 최종 지목이 마감되기 전까지 할 수 있어요.");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <Panel title="수호천사가 보낸 것">
-      <p className="small">마니또가 바빴는지 아직 미션이 없어서, 운영진이 연결한 수호천사가 몰래 챙겨 줬어요. 누구인지는 송년회에서 공개돼요. 받았다면 "받았어요"를 눌러 주세요(나와 수호천사 모두 응모권을 받아요).</p>
-      {angelInbox.map((g) => (
+      <p className="small">마니또가 바빴는지 아직 미션이 없어서, 운영진이 연결한 <b>수호천사</b>가 몰래 챙겨 줬어요. <b>여기 있는 것만 수호천사가 보낸 것</b>이에요(내 마니또가 보낸 것은 "마니또에게서 온 것"). 누구인지는 송년회에서 공개돼요.</p>
+      {list.map((g) => (
         <Dialogue key={g.id} speaker={`수호천사 · ${g.k}번째`} tone="gold">
           <p><b>{g.text}</b></p>
           {g.message && <p>{g.message}</p>}
-          {g.confirmed
-            ? <p className="small muted">받았어요: {g.review}</p>
-            : running && (
-              <div className="stack tight">
-                <textarea className="pk-input" rows={2} maxLength={500} value={review[g.id] || ""} onChange={(e) => setReview({ ...review, [g.id]: e.target.value })}
-                  placeholder="무엇을 받았고 어땠는지 (10자 이상)" aria-label={`수호천사 ${g.k}번째 후기`} />
-                <button className="pk-btn sm" onClick={() => confirm(g)}>받았어요</button>
-              </div>
-            )}
+          {g.counted
+            ? <p className="small muted">✔ 수호천사에게 받은 게 맞다고 표시했어요 · 보낸 답장: {g.review}</p>
+            : <p className="small"><b>아직 표시 전이에요.</b> {running ? "실제로 받았다면 아래에서 체크해 주세요." : ""}</p>}
         </Dialogue>
       ))}
+      {running && pending.length > 0 && (
+        <div className="stack tight angel-confirm">
+          <p className="small"><b>수호천사에게 실제로 받은 것만 체크해 주세요.</b> 받지 못한 것은 체크하지 마세요. 체크한 미션마다 나와 수호천사 모두 응모권을 받아요.</p>
+          {pending.map((g) => (
+            <label key={g.id} className="check">
+              <input type="checkbox" checked={Boolean(picked[g.id])} onChange={(e) => setPicked({ ...picked, [g.id]: e.target.checked })} />
+              <span>{g.k}번째 "{g.text}" — 수호천사에게 받은 게 맞아요</span>
+            </label>
+          ))}
+          <textarea className="pk-input" rows={2} maxLength={500} value={text} onChange={(e) => setText(e.target.value)}
+            placeholder={lastReply ? "수호천사에게 답장 (비워 두면 앞에서 보낸 답장을 그대로 써요)" : "수호천사에게 답장: 무엇을 받았고 어땠는지 (10자 이상)"} aria-label="수호천사에게 답장" />
+          <p className="small muted">이 답장은 <b>수호천사에게 바로 가요</b>("마니또에게 한마디"는 내 마니또에게 가요).</p>
+          <button className="pk-btn sm" disabled={busy} onClick={confirm}>체크한 것 받았어요 · 수호천사에게 답장 보내기</button>
+        </div>
+      )}
       {error && <p className="error small" role="alert">{error}</p>}
     </Panel>
   );
@@ -198,10 +229,13 @@ function ToManito({ myPid }) {
     if (!window.confirm(`${week}주차 한마디는 보내면 고칠 수 없어요(이번 주 남은 횟수 ${left}번). 보낼까요?\n\n"${message}"`)) return;
     setBusy(true);
     setError("");
+    // 입력 칸은 보내기 전에 비운다: 보낸 글은 서버가 받기 전에도 위에 바로 보이는데, 서버 응답 뒤에 비우면
+    // 그사이 이어서 쓴 다음 한마디가 지워졌다(E2E fun.cjs가 가끔 실패하던 원인). 실패하면 되돌려 놓는다.
+    setText("");
     try {
       await setDoc(doc(db, "toManito", toManitoId(myPid, week, nextK)), { receiverPid: myPid, slot: week, message, createdAt: serverTimestamp() });
-      setText("");
     } catch {
+      setText((t) => t || message);
       setError(nextK > 1
         ? "보내지 못했어요. 운영진에게 규칙 게시를 확인해 달라고 알려 주세요(한마디를 주차마다 여러 번 보내려면 새 규칙이 필요해요)."
         : "보내지 못했어요. 이번 주에 이미 보냈거나 보낼 수 없는 단계예요.");
@@ -212,7 +246,7 @@ function ToManito({ myPid }) {
 
   return (
     <Panel title="마니또에게 한마디" id="to-manito">
-      <p className="small"><Giver>내 마니또</Giver>에게만 보여요. 주차마다 {TO_MANITO_MAX}번까지, 200자까지. 고맙다는 말도, 받았다는 인사도, "혹시 ○○파트세요?" 같은 찔러보기도 좋아요. 마니또는 쪽지로 답할 수 있어요.</p>
+      <p className="small"><Giver>내 마니또</Giver>에게만 보여요. 주차마다 {TO_MANITO_MAX}번까지, 200자까지. 고맙다는 말도, 받았다는 인사도, "혹시 ○○파트세요?" 같은 찔러보기도 좋아요. 마니또는 쪽지로 답할 수 있어요. 단, <b>파트·이름·자리처럼 정체를 바로 묻는 질문에는 마니또가 답하지 않거나 얼버무릴 수 있어요</b>(이때 답이 사실과 다르더라도 마니또에게 불이익은 없어요). 믿을 수 있는 정보는 단서예요.</p>
       {ordered.map((m) => (
         <Dialogue key={m.id} speaker={`나 → 마니또 · ${m.slot}주차`}><p>{m.message}</p></Dialogue>
       ))}
@@ -625,36 +659,47 @@ function MyPost({ r, note = null }) {
 }
 
 function Clues({ myPid, partsInUse, hintOpen, hintPart, active = true }) {
-  const { config } = useApp();
+  const { config, clueFix } = useApp();
   const released = Math.min(config.cluesReleased || 0, CLUE_COUNT);
-  const [clues, setClues] = useState({});
+  const [clues, setClues] = useState({}); // 칸 → { answer, prev, fixed } 또는 null(빈 칸)
   const cluesRef = useRef(clues);
   cluesRef.current = clues;
+  const readClue = (i) => getDoc(doc(db, "clues", `${myPid}_${i}`))
+    .then((s) => setClues((p) => ({ ...p, [i]: s.exists() ? { answer: s.data().answer, prev: s.data().prev ?? null, fixed: Boolean(s.data().fixedAt) } : null })))
+    .catch(() => setClues((p) => ({ ...p, [i]: null })));
   // 공개된 칸을 읽는다. 탭은 숨겨 둔 채 남아 있으므로, 다시 보일 때는 아직 비어 있던 칸만 다시 읽는다
   // (공개 뒤에 마니또가 늦게 프로필을 채우면 보이게. 예전에는 탭에 들어올 때마다 전부 다시 읽었다)
   useEffect(() => {
     if (!active) return;
-    for (let i = 0; i < released; i++) {
-      if (cluesRef.current[i]) continue;
-      getDoc(doc(db, "clues", `${myPid}_${i}`))
-        .then((s) => setClues((p) => ({ ...p, [i]: s.exists() ? s.data().answer : null })))
-        .catch(() => setClues((p) => ({ ...p, [i]: null })));
-    }
-  }, [myPid, released, active]);
+    for (let i = 0; i < released; i++) if (!cluesRef.current[i]) readClue(i);
+  }, [myPid, released, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 마니또가 단서를 바로잡으면(알림 시각이 바뀌면) 바로잡은 칸만 다시 읽는다(lib/clueFix.js)
+  const fixAt = fixStamp(clueFix);
+  useEffect(() => {
+    if (!fixAt) return;
+    for (const i of fixedSlots(clueFix, released)) readClue(i);
+  }, [fixAt, released]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <Panel title={`단서 ${released} / ${CLUE_COUNT}`}>
+    <Panel title={`단서 ${released} / ${CLUE_COUNT}`} id="clues">
       <p className="small">
         <Giver>내 마니또</Giver>의 프로필 답변이에요. 매주 금요일 2개씩 공개돼요({clueScheduleText()}).
         {partsInUse && " 최종 지목이 열리면 마지막 단서로 마니또의 파트가 공개돼요."}
       </p>
       <ol className="clues">
-        {PROFILE_QUESTIONS.map(({ q }, i) => (
-          <li key={i} className={i < released ? "open" : "closed"}>
-            <span className="clue-q">{q}</span>
-            <span className="clue-a">{i < released ? clues[i] ?? "아직 마니또가 프로필을 안 채웠어요" : "잠김"}</span>
-          </li>
-        ))}
+        {PROFILE_QUESTIONS.map(({ q }, i) => {
+          const c = clues[i];
+          return (
+            <li key={i} className={i < released ? (c?.fixed ? "open is-fixed" : "open") : "closed"}>
+              <span className="clue-q">{q}</span>
+              <span className="clue-a">
+                {i < released ? c?.answer ?? "아직 마니또가 프로필을 안 채웠어요" : "잠김"}
+                {i < released && c?.fixed && <span className="fix-tag">바로잡음</span>}
+              </span>
+              {i < released && c?.fixed && c.prev && <span className="clue-prev small">처음 공개된 답: {c.prev}</span>}
+            </li>
+          );
+        })}
         {partsInUse && (
           <li className={hintOpen ? "open part-hint" : "closed"}>
             <span className="clue-q">마지막 단서 · 내 마니또의 파트는?</span>

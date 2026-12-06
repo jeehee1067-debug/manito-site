@@ -2,7 +2,7 @@ import { useApp } from "../App.jsx";
 import { Giver, Panel, Target } from "../ui.jsx";
 import { GOLD_DRAW, PRIZES, PRIZES_ANNOUNCED, TICKET_RULES as R } from "../config/prizes.js";
 import { DEAL_COUNT } from "../lib/cards.js";
-import { CARD_HOW, DROP_TIP, EXTRA_NOTES_MAX, MISSION_CARDS, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, SCHEDULE, SPEND_GUIDE_WON, clueScheduleText, daysBetween, shortDate, todayYmd, weekDeadline, TO_MANITO_MAX } from "../lib/constants.js";
+import { PHASE, CARD_HOW, DROP_TIP, EXTRA_NOTES_MAX, MISSION_CARDS, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, SCHEDULE, SPEND_GUIDE_WON, clueScheduleText, daysBetween, shortDate, todayYmd, weekDeadline, TO_MANITO_MAX } from "../lib/constants.js";
 
 // 낱말 정의(규칙 탭 맨 위. 사용자가 정함: "내가 누군가의 마니또이고 대상도 마니또라는 개념이 헷갈리는 분이 있다").
 // 마니또 = 챙겨 주는 쪽, 대상 = 받는 쪽. 한 사람이 두 역할을 다 한다는 것과 어느 탭이 어느 역할인지를 적는다.
@@ -78,7 +78,9 @@ function Timeline() {
 // → 응모권 → 상품 → 단서 → 파트 → 재미 → 지켜 주세요 → 누가 무엇을 보나.
 // 2~6등의 금액·인원은 적지 않는다(PRIZES_ANNOUNCED. 사용자가 정함). E2E(flow.cjs "규칙 탭")가 패널 제목과 몇몇 문장을 확인한다.
 export default function Rules() {
-  const { roster } = useApp();
+  const { roster, config, openAnnounce } = useApp();
+  // 운영진 안내(단서 바로잡기·마니또에게 한마디) 다시 보기: 미션 진행·최종 지목 단계에만(그 안내가 저절로 뜨는 기간)
+  const announceOn = config.phase === PHASE.RUNNING || config.phase === PHASE.GUESSING;
   const partsInUse = roster.some((r) => r.part);
   const max = R.maxMissions * R.perRedeemedMission + R.maxCardBonus + R.costBonus + R.hidden + R.maxReceiverEntries * R.perReceiverEntry + R.correctGuess
     + (partsInUse ? R.partBonus : 0);
@@ -96,12 +98,19 @@ export default function Rules() {
   };
   const paperRanks = PRIZES.tiers.filter((t) => t.how === "paper").map(rank);
   const onlineRank = PRIZES.tiers.filter((t) => t.how === "online").map(rank).join("·");
-  const newCards = Object.values(MISSION_CARDS).flat().filter((c) => (c.from || 1) >= 2 && !c.gold);
+  const newCards = Object.values(MISSION_CARDS).flat().filter((c) => (c.from || 1) >= 2 && !c.gold && !c.until);
+  const endedCards = Object.values(MISSION_CARDS).flat().filter((c) => (c.from || 1) >= 2 && !c.gold && c.until); // 방탈출 쪽지(2주차까지)
   const goldNames = MISSION_CARDS.hard.filter((c) => c.gold && !c.remoteOnly).map((c) => c.name);
   const ticket = (lv) => R.perRedeemedMission + (R.cardBonus[lv] || 0);
 
   return (
     <>
+      {announceOn && openAnnounce && (
+        <div className="announce-again">
+          <button type="button" className="pk-btn sm" onClick={openAnnounce}>📝 운영진 안내 다시 보기</button>
+          <span className="small muted">단서 바로잡기 · 마니또에게 한마디</span>
+        </div>
+      )}
       <Roles />
 
       <Timeline />
@@ -146,7 +155,7 @@ export default function Rules() {
 
       <Panel title="2주차부터: 새 카드와 ✨ 황금 카드">
         <ul className="rules-list">
-          <li><b>새 카드</b>: 쉬움·보통에 새 카드가 들어와요({newCards.map((c) => c.name).join(", ")}). 카드 {DEAL_COUNT}장 중 한 장이 <span className="new-tag">NEW</span> 새 카드예요.</li>
+          <li><b>새 카드</b>: 쉬움·보통에 새 카드가 들어와요({newCards.map((c) => c.name).join(", ")}). 카드 {DEAL_COUNT}장 중 한 장이 <span className="new-tag">NEW</span> 새 카드예요.{endedCards.map((c) => ` ${c.name}는 ${c.until}주차까지만 나왔어요.`).join("")}</li>
           <li><b>✨ 황금 카드</b>: 난이도 칸 옆의 "✨ 황금 카드"를 누르면 황금 카드 {DEAL_COUNT}장({goldNames.join(", ")})이 나와요. 특별한 도전 미션이고 <b>응모권은 도전과 같아요</b>({ticket("hard")}장).</li>
           <li><b>커피 쿠폰 추첨</b>: 그 주가 끝나면, 황금 카드를 하고 대상이 "카드와 같아요"로 인증한 마니또 중 <b>매주 {GOLD_DRAW.perWeek}명</b>을 뽑아 <b>{GOLD_DRAW.prize}</b>을 드려요({GOLD_DRAW.weeks.join("·")}주차, 송년회에서 발표하며 전달).</li>
           <li>황금 카드 {DEAL_COUNT}장 중 한 장은 돈이 안 드는 카드라, 돈을 쓰지 않아도 추첨 기회는 같아요. 비용 카드 +{R.costBonus}장은 그대로 3주 동안 한 번만이에요.</li>
@@ -200,6 +209,8 @@ export default function Rules() {
         <ul className="rules-list">
           <li>내 프로필 {PROFILE_QUESTIONS.length}문항의 답이 내 대상에게 단서로 가요. 매주 금요일 2개씩, 모두 같은 시각에 열려요({clueScheduleText()}).</li>
           <li>공개된 답은 바꿀 수 없어요. 사실대로 답해 주세요. 프로필을 다 채우지 않으면 은신 응모권이 없어요.</li>
+          <li><b>사실과 다르게 적었다면</b> 내 프로필 탭의 "사실과 다르면 바로잡기"로 공개된 칸마다 한 번 고칠 수 있어요(최종 지목 마감 전까지). 고치면 내 대상에게 "내 마니또가 단서를 바로잡았어요" 알림이 가요.</li>
+          <li>송년회에서 마니또가 공개될 때 <b>단서가 사실과 다르면 불이익을 받을 수 있어요.</b></li>
           {partsInUse && <li>최종 지목이 열리면 마지막 단서로 <b>마니또의 파트</b>가 공개돼요.</li>}
           <li>지목은 마감 전까지 바꿀 수 있어요. 지목하지 않으면 정답 응모권이 없어요.</li>
         </ul>
@@ -216,7 +227,7 @@ export default function Rules() {
 
       <Panel title="소소한 재미">
         <ul className="rules-list">
-          <li><b>마니또에게 한마디</b>: 추리 보드에서 주마다 {TO_MANITO_MAX}번까지, 내 마니또에게 익명으로 말을 걸 수 있어요(마니또 카페 주문, 받았다는 인사도).</li>
+          <li><b>마니또에게 한마디</b>: 추리 보드에서 주마다 {TO_MANITO_MAX}번까지, 내 마니또에게 익명으로 말을 걸 수 있어요(마니또 카페 주문, 받았다는 인사도). 파트처럼 정체를 바로 묻는 질문에는 마니또가 얼버무릴 수 있어요.</li>
           <li><b>주차별 추측</b>: 매주 의심되는 사람을 남기면, 송년회에서 "가장 먼저 알아챈 사람"이 발표돼요(응모권과는 상관없어요).</li>
           <li><b>공감</b>: 피드의 후기마다 한 번 누를 수 있어요(취소는 안 돼요).</li>
           <li><b>후기·답장 고치기</b>: 추리 보드 "내가 인증한 것"에서 집계 전까지 합쳐서 {REVIEW_EDITS_MAX}번 고칠 수 있어요. 운영진이 가리거나 지우면 그 이유가 나에게만 보이고, 다시 쓸 수 있어요. <b>후기·답장에 사람 이름은 쓰지 말아 주세요.</b></li>
@@ -231,11 +242,13 @@ export default function Rules() {
           <li>송년회 전에 정체를 알려 주거나 캐묻기</li>
           <li>내가 누구를 맡았는지 알려 주거나 서로 맞춰 보기(<b>"공범" 카드로 전달을 부탁하는 한 사람만 예외</b>, 공범도 비밀 유지)</li>
           <li>하지 않은 미션을 완료로 알리기, 받지 않은 미션을 인증하기, 받고도 "받은 게 없어요" 누르기</li>
-          <li>단서를 거짓으로 답하기</li>
+          <li>단서(프로필 6문항)를 거짓으로 답하기</li>
+          <li>마니또에게 한마디에 답하면서 특정한 다른 사람인 척하기(그 사람이 오해받아요)</li>
           <li>공감을 눌러 달라고 부탁하거나 서로 눌러 주기로 짜기</li>
           <li>사이트를 일부러 반복 요청해 멈추게 하기</li>
         </ul>
         <p className="small">내용 없는 후기는 운영진이 무효 처리할 수 있어요(그 인증의 응모권이 빠져요).</p>
+        <p className="small">마니또에게 한마디로 <b>파트·이름·자리처럼 정체를 바로 묻는 직접적인 질문</b>을 받으면, 마니또는 <b>답하지 않거나 얼버무려도 돼요. 이때 답이 사실과 다르더라도 불이익은 없어요.</b> 그 밖의 한마디에는 평소처럼 답해 주세요. 단서는 꼭 사실대로.</p>
       </Panel>
 
       <Panel title="누가 무엇을 볼 수 있나요">

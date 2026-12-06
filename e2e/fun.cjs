@@ -234,6 +234,7 @@ const step = (s) => console.log("▶", s);
   step("수호천사: 지원 순서 → 2주차를 열 때 자동 연결(운영자가 고르지 않음, 자기 미션을 안 한 지원자는 건너뜀) → 미션 → 받는 사람 확인");
   // 1주차 미션을 한 마니또는 가나뿐이다. 받은 게 없는 사람은 가나의 대상을 뺀 모두
   const ANGEL = "가나";
+  const PART = { 가나: "가파트", 다라: "나파트", 마바: "가파트", 사아: "나파트" };
   const LAZY = NAMES.find((n) => n !== "가나"); // 자기 1주차 미션을 안 한 사람이 먼저 지원한다
   let X; // 자동으로 연결된 받는 사람
   {
@@ -271,6 +272,9 @@ const step = (s) => console.log("▶", s);
     assert.equal(m[2], ANGEL);
     assert.equal(m[3], "2", "가나는 두 번째로 지원했지만 연결됨(첫 번째 지원자는 자기 미션을 안 해서 건너뜀)");
     assert.ok(X !== ANGEL && giverOf[X] !== "가나", `받은 게 없는 사람(${X})에게 연결`);
+    // 받는 사람과 다른 파트인 지원자를 먼저(12/1): 가나(가파트)가 도울 수 있는 사람은 나파트 한 명과 마바(가파트) — 나파트에게 먼저
+    assert.equal(PART[X], "나파트", `다른 파트에게 먼저 연결(${X})`);
+    assert.ok(!line.includes("같은 파트"), line);
     const q2 = await panel.locator(".angel-queue li").allInnerTexts();
     assert.match(q2[0], /1주차까지 자기 미션을 다 하지 않아 건너뜀/);
     assert.ok(q2[1].includes(`연결됨 → ${X}`), q2[1]);
@@ -284,9 +288,12 @@ const step = (s) => console.log("▶", s);
     const line2 = (await panel.locator("li.row-item").first().innerText()).replace(/\s+/g, " ");
     X = line2.match(/^(\S+) ← 수호천사 (\S+) \(지원 2번째/)[1];
     assert.ok(X !== first && X !== ANGEL && giverOf[X] !== "가나", line2);
+    // 다른 파트로 채울 수 없으면(넘긴 짝은 다시 안 붙음) 같은 파트에게 붙고, 운영 화면에 "같은 파트"로 보인다
+    assert.equal(X, "마바", line2);
+    assert.ok(line2.includes("같은 파트"), line2);
     assert.equal(await panel.locator("li.row-item").count(), 1, "연결은 여전히 한 쌍");
     assert.ok(await panel.getByRole("button", { name: "지금 순서대로 연결 (0쌍)" }).isDisabled(), `넘긴 짝(${first} ← ${ANGEL})은 다시 붙지 않는다`);
-    console.log(`  "연결 풀고 다음 순번으로": ${first}에게는 다시 붙지 않고, ${ANGEL}은(는) 순서대로 ${X}에게 연결됨`);
+    console.log(`  "연결 풀고 다음 순번으로": ${first}(다른 파트)에게는 다시 붙지 않고, ${ANGEL}은(는) 같은 파트인 ${X}에게 연결됨(다른 파트를 먼저, 없으면 같은 파트)`);
     // 수호천사 연결 팝업: 연결된 지원자에게 어느 탭에서나 한 번 뜬다(받는 사람 이름은 쓰지 않는다). 연결을 풀고 다시 붙어도 지금 연결된 사람 기준으로 한 번
     {
       const pop = a.locator(".gold-pop.is-angel");
@@ -318,16 +325,43 @@ const step = (s) => console.log("▶", s);
     await mp.getByText("1번: 책상에 귤 두 개 두기 — 확인 기다리는 중").waitFor();
     const badge = r.locator("nav.tabs button", { hasText: "추리 보드" }).locator(".tab-badge");
     await badge.waitFor();
-    assert.match(await todoOf(r), /수호천사가 보낸 것 확인하기/);
+    assert.match(await todoOf(r), /수호천사가 보낸 것 받았는지 표시하기/);
+    // 2번째 미션도 보낸다
+    await mp.getByPlaceholder("예: 책상에 귤 두 개 두기").fill("모니터에 응원 포스트잇 붙이기");
+    await mp.getByRole("button", { name: "수호천사 미션 완료 알리기" }).click();
+    await mp.getByText("2번: 모니터에 응원 포스트잇 붙이기 — 확인 기다리는 중").waitFor();
     await H.tab(r, "추리 보드");
     const ai = H.panel(r, "수호천사가 보낸 것");
-    await ai.getByText("책상에 귤 두 개 두기").waitFor();
+    await ai.getByText("책상에 귤 두 개 두기").first().waitFor();
+    await ai.getByText("모니터에 응원 포스트잇 붙이기").first().waitFor();
+    await ai.getByText(/여기 있는 것만 수호천사가 보낸 것/).waitFor();
+    await ai.getByText(/이 답장은 수호천사에게 바로 가요/).waitFor();
     assert.equal(await ai.getByText(ANGEL).count(), 0, "받는 사람 화면에 수호천사 이름이 없다");
-    await ai.locator("textarea").fill("귤 덕분에 오후가 상큼했어요. 고마워요!");
-    await ai.getByRole("button", { name: "받았어요" }).click();
-    await ai.getByText("받았어요: 귤 덕분에 오후가 상큼했어요. 고마워요!").waitFor();
-    await mp.getByText(/1번: 책상에 귤 두 개 두기 — 확인됨/).waitFor();
-    console.log(`  ${X}(마니또 ${giverOf[X]}가 아무것도 안 함)에게 ${ANGEL}이(가) 수호천사 미션 → ${X}이(가) '받았어요'(수호천사 이름은 안 보임)`);
+    // 미션마다 "수호천사에게 받은 게 맞아요"를 직접 체크해야 확인된다(12/4: 수호천사가 알리기만 하고 안 한 미션이 딸려 확인되지 않게)
+    const send = ai.getByRole("button", { name: "체크한 것 받았어요 · 수호천사에게 답장 보내기" });
+    await ai.getByLabel("수호천사에게 답장").fill("포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!");
+    await send.click();
+    await ai.getByText("수호천사에게 실제로 받은 것에 체크해 주세요.").waitFor(); // 체크 없이는 안 됨
+    await ai.getByLabel('2번째 "모니터에 응원 포스트잇 붙이기" — 수호천사에게 받은 게 맞아요').check();
+    await send.click();
+    await ai.getByText("✔ 수호천사에게 받은 게 맞다고 표시했어요 · 보낸 답장: 포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!").waitFor();
+    // 2번에만 표시 → 1번은 그대로 확인 전(수호천사 화면도)
+    await ai.getByText("아직 표시 전이에요.").waitFor();
+    await ai.screenshot({ path: path.join(__dirname, "shots", "fun", "angel-confirm.png") });
+    await mp.getByText('2번: 모니터에 응원 포스트잇 붙이기 — 확인됨 · 대상의 답장: "포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!"').waitFor();
+    await mp.getByText("1번: 책상에 귤 두 개 두기 — 확인 기다리는 중 (대상이 이 미션을 받았다고 표시하면 확인돼요)").waitFor();
+    assert.match(await todoOf(r), /수호천사가 보낸 것 받았는지 표시하기/, "표시 안 한 미션이 남아 있으면 할 일에 남는다");
+    await H.tab(r, "추리 보드"); // 할 일은 내 미션 탭에서 읽으므로 다시 돌아온다
+    const pidOfX = Object.entries((await H.readDoc("public/roster")).people).find(([, v]) => v.name === X)[0];
+    assert.equal((await H.readDoc(`angelGifts/${pidOfX}_1`)).confirmed, undefined, "1번 문서는 그대로");
+    // 1번도 받았으면 체크만 하면 된다(답장 칸을 비우면 앞에서 보낸 답장을 그대로 쓴다)
+    await ai.getByLabel('1번째 "책상에 귤 두 개 두기" — 수호천사에게 받은 게 맞아요').check();
+    await send.click();
+    await mp.getByText('1번: 책상에 귤 두 개 두기 — 확인됨 · 대상의 답장: "포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!"').waitFor();
+    assert.equal(await ai.locator("textarea").count(), 0, "모두 표시하면 답장 칸이 없다");
+    assert.doesNotMatch(await todoOf(r), /수호천사가 보낸 것 받았는지 표시하기/, "모두 표시한 뒤에는 할 일에서 빠진다");
+    await mp.getByText("수호천사 미션 2번을 모두 했어요. 고마워요!").waitFor();
+    console.log(`  ${X}(마니또 ${giverOf[X]}가 아무것도 안 함)에게 ${ANGEL}이(가) 수호천사 미션 2번 → ${X}이(가) 2번만 '받은 게 맞아요' 체크 + 답장 → 1번은 확인 전 그대로 → 1번도 체크하자 확인(수호천사 이름은 안 보임)`);
   }
   for (const w of [2, 3]) {
     await H.panel(admin, "주차").getByRole("button", { name: `${w}주차` }).click();
@@ -394,7 +428,7 @@ const step = (s) => console.log("▶", s);
       sawDetective = true;
     }
     if (await pres.getByText("숨은 수호천사").count()) {
-      await pres.locator(".pres-person", { hasText: ANGEL }).getByText(`→ ${X}님에게 미션 1건`).waitFor();
+      await pres.locator(".pres-person", { hasText: ANGEL }).getByText(`→ ${X}님에게 미션 2건`).waitFor();
       sawAngel = true;
     }
   }
@@ -423,7 +457,7 @@ const step = (s) => console.log("▶", s);
     const lineEl = a.locator(".target:visible .small", { hasText: "내 응모권" });
     await lineEl.waitFor();
     const line = (await lineEl.innerText()).replace(/\s+/g, " ");
-    assert.match(line, /\+ 수호천사 1/, line);
+    assert.match(line, /\+ 수호천사 2/, line);
     console.log(`  발표 화면 '숨은 수호천사: ${ANGEL} → ${X}', ${ANGEL}의 응모권: ${line}`);
   }
   console.log(`  발표 화면: ${R}의 짝 장면에 "정답! 1주차부터 알고 있었어요"와 가나의 미션(1주차 [보통] …), 명탐정 "가장 먼저 알아챈 사람: ${R}", 3등 베스트 후기상 = ${rIsBest ? `수상자 없음(공감 1위 ${R}님이 2등 수상자)` : `공감 1위 후기(♥ 2, ${R}님)`}`);
