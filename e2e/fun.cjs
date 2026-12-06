@@ -225,6 +225,14 @@ const step = (s) => console.log("▶", s);
     await topPost.getByText("공감 1위").waitFor();
     await topPost.getByText("♥ 공감 2").waitFor();
     assert.equal(await topPanel.locator(".dialogue").count(), 1, "공감을 받은 글만 나온다");
+    // 주차별로 나눠 보인다(12/6): 처음에는 공감 받은 후기가 있는 가장 최근 주차(지금은 1주차), 공감 받은 후기가 없는 주차는 못 누른다
+    await topPost.getByText("1주차 공감 1위").waitFor();
+    assert.equal(await topPanel.getByRole("button", { name: "1주차" }).getAttribute("aria-pressed"), "true");
+    assert.ok(await topPanel.getByRole("button", { name: "2주차" }).isDisabled(), "공감 받은 2주차 후기가 없으면 못 누른다");
+    await topPanel.screenshot({ path: path.join(__dirname, "shots", "fun", "feed-week-top.png") });
+    await topPanel.getByRole("button", { name: "전체" }).click();
+    await topPost.getByText("전체 공감 1위").waitFor();
+    await topPanel.getByRole("button", { name: "1주차" }).click();
     for (const n of NAMES) assert.equal(await topPanel.getByText(n, { exact: true }).count(), 0, "공감 많은 후기에도 이름이 없다");
     // 다른 탭에 갔다 와도 그대로 보인다(읽어 둔 것을 쓴다)
     await H.tab(r, "규칙"); await H.tab(r, "피드");

@@ -4,8 +4,8 @@ import { db } from "../firebase.js";
 import { useApp } from "../App.jsx";
 import { PHASE } from "../lib/constants.js";
 import { Dialogue, Panel } from "../ui.jsx";
-import { pickTop } from "../lib/feedTop.js";
-import { feedCache, freshList } from "../lib/feedCache.js";
+import { defaultWeek, pickTop, WEEKS } from "../lib/feedTop.js";
+import { feedCache, freshList, mapWeeks } from "../lib/feedCache.js";
 import { PAGE, loadFeed } from "../lib/feedDigest.js";
 
 // 익명 피드. 인증 문서(redemptions)가 아니라 따로 만든 feed 문서를 읽는다.
@@ -19,6 +19,10 @@ import { PAGE, loadFeed } from "../lib/feedDigest.js";
 // 공감 수로 정렬해 조금 넉넉히 읽고(무효·가린 글을 빼야 해서) 화면에서 고른다. 공감이 하나도 없는 글은 likes 칸이 없어 나오지 않는다.
 // 요약 문서에 같이 들어 있고, "새 글 확인"을 누르면 feed에서 다시 읽는다. 피드 탭은 들어올 때마다 새로 만들어지므로
 // 읽어 둔 목록을 LIST_TTL 동안 쓴다(lib/feedCache.js).
+// 주차별로 나눠 보인다(사용자가 정함, 12/6: "1주차 후기가 제일 오래돼 공감 받을 확률이 올라가서 1주차 후기 3개만 떠 있다. 2·3주차 후기가
+// 손해 보는 구조 아닐까? 2·3주차 가장 많은 공감 받은 후기도 볼 수 있게"). 처음에는 공감 받은 후기가 있는 가장 최근 주차를 보이고,
+// 1·2·3주차·전체를 골라 볼 수 있다. 주차별 목록은 요약 문서의 weekTop(운영자 화면이 피드 전체에서 고름, lib/feedDigest.js).
+// 3등 베스트 후기상의 기준(전체 공감 수, 규칙 탭에 공지됨)은 그대로다.
 
 // 내가 공감한 글 목록은 사이트를 열고 처음 피드에 들어올 때 한 번만 읽는다(탭을 오갈 때마다 다시 읽지 않게).
 const likedCache = new Map(); // pid → Set(글ID)
@@ -38,6 +42,8 @@ export default function Feed() {
   const [docs, setDocs] = useState(() => freshList(PAGE) || []);
   const [loaded, setLoaded] = useState(() => freshList(PAGE) !== null);
   const [topDocs, setTopDocs] = useState(feedCache.top.docs);
+  const [weekTopDocs, setWeekTopDocs] = useState(feedCache.weekTop);
+  const [topTab, setTopTab] = useState(null); // null: 처음(가장 최근 주차), 1·2·3, "all"
   useEffect(() => {
     if (!myPid || likedCache.has(myPid)) return;
     getDocs(query(collection(db, "feedLikes"), where("pid", "==", myPid)))
@@ -52,8 +58,10 @@ export default function Feed() {
   const bumpLikes = (id, by) => {
     setDocs(bumpIn(id, by));
     setTopDocs(bumpIn(id, by));
+    setWeekTopDocs((w) => mapWeeks(w, bumpIn(id, by)));
     feedCache.list = { ...feedCache.list, docs: bumpIn(id, by)(feedCache.list.docs) };
     feedCache.top = { ...feedCache.top, docs: bumpIn(id, by)(feedCache.top.docs) };
+    feedCache.weekTop = mapWeeks(feedCache.weekTop, bumpIn(id, by));
   };
   async function like(id) {
     if (liked.has(id)) return;
@@ -76,16 +84,18 @@ export default function Feed() {
     if (cached) {
       setDocs(cached);
       setTopDocs(feedCache.top.docs);
+      setWeekTopDocs(feedCache.weekTop);
       setLoaded(true);
       return undefined;
     }
     let live = true;
     setBusy(true);
     loadFeed({ count, refresh: tick > 0 })
-      .then(({ list, top }) => {
+      .then(({ list, top, weekTop }) => {
         if (!live) return;
         setDocs(list);
         if (top) setTopDocs(top);
+        if (weekTop) setWeekTopDocs(weekTop);
       })
       .catch(() => {})
       .finally(() => { if (live) { setLoaded(true); setBusy(false); } });
@@ -93,6 +103,11 @@ export default function Feed() {
   }, [count, tick]);
 
   const top = pickTop(topDocs);
+  // 주차별(공감 순 정렬은 화면에서 다시 — 내가 누른 공감이 바로 반영되게)
+  const weekTop = Object.fromEntries(WEEKS.map((w) => [String(w), pickTop(weekTopDocs?.[String(w)] || [])]));
+  const shownWeeks = WEEKS.filter((w) => weekTop[String(w)].length > 0);
+  const tab = topTab ?? defaultWeek(weekTop) ?? (top.length ? "all" : null);
+  const tabList = tab === "all" ? top : tab ? weekTop[String(tab)] || [] : [];
 
   const items = docs.filter((r) => !r.voided && !r.hidden); // 무효 처리했거나 운영진이 가린 글은 빼고
   const hasMore = docs.length >= count;
@@ -112,12 +127,22 @@ export default function Feed() {
 
   return (
     <>
-    {top.length > 0 && (
+    {(top.length > 0 || shownWeeks.length > 0) && (
       <Panel title="공감 많은 후기">
-        <p className="small">지금까지 공감(♥)을 많이 받은 후기 {top.length}건이에요. 누가 썼는지는 여기서도 비밀이에요.{viewOnly ? "" : " 아래 피드에서 마음에 드는 후기에 공감을 눌러 주세요."}</p>
-        <div className="stack top-reviews">
-          {top.map((r, i) => post(r, `top-${r.id}`, <p className="small top-rank">공감 {i + 1}위</p>))}
+        <p className="small">주차마다 공감(♥)을 많이 받은 후기예요. 먼저 올라온 후기일수록 공감이 쌓일 시간이 길어서 주차별로 나눠 보여 줘요. 누가 썼는지는 여기서도 비밀이에요.{viewOnly ? "" : " 아래 피드에서 마음에 드는 후기에 공감을 눌러 주세요."}</p>
+        <div className="chip-row week-tabs" role="group" aria-label="주차 고르기">
+          {WEEKS.map((w) => (
+            <button key={w} type="button" className={tab === w ? "chip is-on" : "chip"} aria-pressed={tab === w} disabled={weekTop[String(w)].length === 0} onClick={() => setTopTab(w)}>{w}주차</button>
+          ))}
+          <button type="button" className={tab === "all" ? "chip is-on" : "chip"} aria-pressed={tab === "all"} disabled={top.length === 0} onClick={() => setTopTab("all")}>전체</button>
         </div>
+        {tabList.length === 0
+          ? <p className="muted small">이 주차에는 아직 공감을 받은 후기가 없어요.</p>
+          : (
+            <div className="stack top-reviews">
+              {tabList.map((r, i) => post(r, `top-${tab}-${r.id}`, <p className="small top-rank">{tab === "all" ? "전체" : `${tab}주차`} 공감 {i + 1}위</p>))}
+            </div>
+          )}
       </Panel>
     )}
     <Panel title="익명 피드">
