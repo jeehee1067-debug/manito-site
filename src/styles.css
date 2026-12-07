@@ -802,7 +802,7 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 @keyframes fx-glow { 0%, 60% { color: var(--st-gold-2); text-shadow: 0 0 16px rgba(255, 224, 138, 0.9); } 100% { text-shadow: 0 0 0 rgba(255, 224, 138, 0); } }
 /* 1등: 캐릭터 뒤 햇살이 잘리지 않게(한 명뿐이라 스크롤할 일이 없다) */
 .pres-row.winners.is-spot { max-height: none; overflow: visible; }
-.pres-row.winners.is-spot .fx-name { font-size: 1.5em; }
+.pres-row.winners.is-spot .fx-name { font-size: clamp(34px, 4.6vw, 64px); line-height: 1.2; }
 /* 휴대폰 결과 탭: 내 마니또가 열린 순간, 내가 뽑힌 순간 */
 .fx-pop-in { display: inline-flex; animation: pop 0.6s ease-out both; }
 .winner.me { animation: fx-me 1.2s ease-in-out 3; }
@@ -823,6 +823,12 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
   .pres-program li { padding: 3px 0; font-size: clamp(16px, 1.9vw, 24px); }
   .pres-program-text { line-height: 1.25; }
   .pres-program-title { font-size: clamp(32px, 4.6vw, 64px); }
+}
+/* 세로 휴대폰으로 발표 화면을 열었을 때(운영자 확인용): 왼쪽 위 식순 표시와 겹치지 않게 */
+@media (max-width: 600px) {
+  .pres-stage { padding: 58px 14px 12px; }
+  .pres-group { padding: 8px 12px; }
+  .pres-groups { gap: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pres-stage, .pop, .delay, .delay2, .drum, .pres-wall-inner, .board.big .board-bar i, .recap-frame, .recap-face, .recap-bar-track i { animation: none !important; }
@@ -902,6 +908,8 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 .reveal-page .pairs li.is-latest strong { color: #ffe08a; }
 .pair-new { position: absolute; top: 6px; left: 10px; padding: 0 8px; border-radius: 999px; background: #f2c94c; color: #1d2029; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .reveal-page .pairs li.is-latest { animation: none; } }
+/* 송년회 진행 줄·내 차례 알림의 문장도 또렷한 글꼴로 */
+.gold-pop.is-turn > p:not(.gold-pop-kicker):not(.gold-pop-emoji) { font-family: var(--font-read); font-size: 16px; font-weight: 500; line-height: 1.6; }
 
 /* ---------- 패널 제목 아이콘 ---------- */
 .panel-title { display: flex; align-items: center; gap: 8px; }

@@ -247,9 +247,11 @@ const PARTS = ["가파트", "나파트", "다파트"];
   for (const n of free.slice(1, 4)) await pick(n);
   await snap("t4-done");
   await next(); await title("5등 응모권 추첨").waitFor();
+  await admin.waitForTimeout(800); // 장면 번호가 저장된 뒤에 입력(같은 문서의 트랜잭션과 겹치면 다시 시도 경고가 남는다)
   for (const n of free.slice(4, 11)) await pick(n);
   await snap("t5-done");
   await next(); await title("1등 대추첨").waitFor();
+  await admin.waitForTimeout(800);
   await pick(free[12]);
   await pres.locator(".fx-layer .fx-rain i").first().waitFor({ state: "attached" }); // 1등: 색종이가 계속 내린다
   await fx("grand-burst", 450);
