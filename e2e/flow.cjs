@@ -1124,25 +1124,42 @@ const step = (s) => console.log("▶", s);
   for (const p of PEOPLE) await tab(users[p.name], "결과");
   {
     const g = users["가나"];
-    await g.getByText("무대에서 공개돼요").waitFor();
-    await g.getByText(/지금 무대에서 결과를 발표하고 있어요/).waitFor();
+    await g.getByText("송년회에서 공개돼요").waitFor();
+    await g.getByText(/지금 송년회에서 결과를 발표하고 있어요/).waitFor();
     assert.equal(await panel(g, "누가 누구의 마니또였을까").count(), 0);
     assert.equal(await panel(g, "그 밖의 기록").count(), 0);
     assert.equal(await panel(g, "추첨·시상").locator(".winner").count(), 0);
     assert.equal(await panel(g, "추첨·시상").getByText("시상 전", { exact: true }).count(), 6, "1~6등 모두 시상 전");
     assert.equal(await panel(g, "파트 대항전 최종 순위").count(), 0);
-    console.log("  발표 전 참여자 결과 탭: '무대에서 공개돼요', 짝·시상·파트 순위 없음");
+    console.log("  발표 전 참여자 결과 탭: '송년회에서 공개돼요', 짝·시상·파트 순위 없음");
   }
   await tab(admin, "결과");
   await panel(admin, "발표 화면").getByRole("button", { name: "발표 화면 열기" }).click();
   const pres = admin.locator(".presenter");
   await pres.waitFor();
   const next = async () => { await pres.getByRole("button", { name: "다음 ▶" }).click(); await admin.waitForTimeout(150); };
-  await pres.locator(".pres-title", { hasText: "결과 발표" }).waitFor();
-  console.log("  1장(숫자):", (await pres.locator(".pres-stats").innerText()).replace(/\s+/g, " "));
+  // 시작 전(식순·카드 쓰기) → 식순 1. 결산 영상(집계 숫자, 화면마다) → 파트 대항전 → 식순 2. 마니또 정체 공개
+  await pres.locator(".pres-title", { hasText: "오늘의 식순" }).waitFor();
+  assert.equal(await pres.locator(".pres-program li").count(), 5, "식순 5개");
+  await next(); await pres.locator(".pres-title", { hasText: "카드를 써 주세요" }).waitFor();
+  await next(); await pres.locator(".recap[data-frame='open']").waitFor();
+  {
+    const navs = pres.locator(".recap-nav button");
+    const frames = [];
+    for (let j = 0; j < (await navs.count()); j++) {
+      await navs.nth(j).click();
+      await admin.waitForTimeout(1300); // 숫자가 다 올라갈 때까지
+      const f = await pres.locator(".recap").getAttribute("data-frame");
+      frames.push(`${f}: ${(await pres.locator(".recap-frame").innerText()).replace(/\s+/g, " ")}`);
+    }
+    console.log("  결산 영상:\n   ", frames.join("\n    "));
+    const recapText = frames.join(" ");
+    for (const x of PEOPLE) assert.ok(!recapText.includes(x.name), `결산 영상에 이름(${x.name})이 없다`);
+    assert.match(recapText, /people: 함께한 사람 6명/);
+  }
   await next(); await pres.getByText("파트 대항전 최종 순위").waitFor();
   await next(); await pres.getByText("우승 파트는…").waitFor(); await pres.locator(".pres-title", { hasText: "가파트" }).waitFor();
-  await next(); await pres.getByText("이제 정체를 공개합니다").waitFor();
+  await next(); await pres.locator(".pres-title", { hasText: "마니또 정체 공개" }).waitFor();
   const chain = [];
   for (let k = 0; k < N; k++) {
     await next();
@@ -1156,14 +1173,15 @@ const step = (s) => console.log("▶", s);
     chain.push([rName, gName]);
     if (k === 0) {
       await users[rName].locator(".target:visible .target-name", { hasText: gName }).waitFor();
-      assert.equal(await users[gName].locator(".target:visible .target-name").innerText(), "무대에서 공개돼요");
+      assert.equal(await users[gName].locator(".target:visible .target-name").innerText(), "송년회에서 공개돼요");
       console.log(`  첫 짝 공개 → ${rName}의 휴대폰에만 마니또(${gName})가 열리고, ${gName}의 휴대폰은 아직 가려져 있음`);
     }
   }
   console.log("  짝 공개 순서:", chain.map(([r, g]) => `${r}←${g}`).join(" → "));
-  await next(); await pres.getByText("명탐정").waitFor();
+  await next(); await pres.locator(".pres-title", { hasText: "명탐정 · 수호천사 · 칭호" }).waitFor(); // 식순 3
+  await next(); await pres.locator(".pres-h2", { hasText: "명탐정" }).waitFor();
   console.log("  명탐정:", (await pres.locator(".pres-center").innerText()).replace(/\s+/g, " "));
-  await next(); await pres.getByText("칭찬 벽").waitFor();
+  await next(); await pres.locator(".pres-h2", { hasText: "올해의 칭찬 한 줄" }).waitFor();
   // 송년회 칭호: 받은 사람이 있는 칭호만 한 장면씩(집계가 저장한 것과 같은 사람). 황금 카드 추첨을 안 했으므로 커피 쿠폰 장면은 없다
   const savedR = fields(await readDoc("results/public"));
   assert.equal(savedR.goldWinners && Object.keys(savedR.goldWinners).length, 0, "추첨하지 않은 주차는 저장하지 않는다");
@@ -1183,10 +1201,10 @@ const step = (s) => console.log("▶", s);
     for (const t of shownT) await rec.getByText(`${t.emoji} ${t.label}`).waitFor();
     console.log("  가나의 결과 탭 '그 밖의 기록':", (await rec.innerText()).replace(/\s+/g, " "));
   }
-  // 시상: 숫자 정하기 → 2등(한 명씩) → 3등 → 4등·5등(종이로 뽑힌 이름 입력) → 1등(종이, 겹쳐도 됨) → 겹친 자리 다시 채우기 → 6등(사이트 추첨)
+  // 시상: 시상 시작(추첨 숫자는 사이트가 고른다) → 2등(한 명씩) → 3등 → 4등·5등(종이로 뽑힌 이름 입력) → 1등(종이, 겹쳐도 됨) → 겹친 자리 다시 채우기 → 6등(사이트 추첨)
   // 6명뿐이라 상이 사람보다 많다(자리가 남는다). 사람이 넉넉한 경우의 다시 뽑기는 awards.cjs가 확인한다.
   const S = await import("../src/lib/scoring.js"); // 저장된 값(숫자·종이로 뽑힌 이름)에서 정해지는 수상자를 같은 규칙으로 계산해 화면과 비교한다
-  const SEED = "4821";
+  let SEED = ""; // "시상 시작"을 누르면 사이트가 고르는 여섯 자리 숫자(저장된 값을 읽어 쓴다)
   const gPrize = panel(users["가나"], "추첨·시상");
   const nameByPid = Object.fromEntries(PEOPLE.map((x) => [pidOf[x.name], x.name]));
   const prizeIn = async () => { const r = fields(await readDoc("results/public")); return { tickets: r.tickets, tieBreak: r.tieBreak || {}, reviews: r.reviewRank || [], draws: r.draws || {} }; };
@@ -1201,22 +1219,31 @@ const step = (s) => console.log("▶", s);
   // 종이로 뽑힌 이름 입력: 이름을 치면 후보가 나오고 누르면 들어간다
   const enter = async (name) => { await pres.locator(".name-input").fill(name); await pres.locator(".name-hits button", { hasText: name }).first().click(); };
 
-  await next(); await pres.locator(".pres-title", { hasText: "먼저 숫자 하나!" }).waitFor();
-  assert.ok(await nextBtn.isDisabled(), "숫자를 정하기 전에는 다음 장면으로 넘어갈 수 없다");
-  await pres.getByRole("button", { name: "숫자 정하기" }).click(); // 숫자 없이 누르면 안내만 나온다
-  await pres.getByText("현장에서 정한 숫자를 먼저 넣어 주세요").waitFor();
-  await pres.locator(".seed-input").fill(SEED);
+  await next(); await pres.locator(".pres-title", { hasText: "저녁 식사" }).waitFor(); // 식순 4
+  await next(); await pres.locator(".pres-title", { hasText: "시상 · 추첨" }).waitFor(); // 식순 5
+  await next(); await pres.locator(".pres-title", { hasText: "시상을 시작합니다!" }).waitFor();
+  assert.ok(await nextBtn.isDisabled(), "시상 시작을 누르기 전에는 다음 장면으로 넘어갈 수 없다");
+  // 숫자를 직접 정하는 칸은 작은 글씨를 눌러야 열린다(예비). 숫자 없이 누르면 안내만 나오고, 한 번 더 눌러야 정해진다
+  await pres.getByRole("button", { name: "추첨 숫자를 직접 정하기" }).click();
   await pres.getByRole("button", { name: "숫자 정하기" }).click();
-  await pres.getByText("한 번 정하면 바꿀 수 없어요").waitFor(); // 한 번 더 눌러야 정해진다(브라우저 확인창은 전체 화면을 풀어서 쓰지 않는다)
+  await pres.getByText("숫자를 먼저 넣어 주세요").waitFor();
+  await pres.locator(".seed-input").fill("4821");
+  await pres.getByRole("button", { name: "숫자 정하기" }).click();
+  await pres.getByText("한 번 정하면 바꿀 수 없어요").waitFor();
   assert.equal((await prizeIn()).draws.seed, undefined, "확정하기 전에는 저장되지 않는다");
-  await pres.getByRole("button", { name: `숫자 ${SEED}로 확정` }).click();
-  await pres.getByText(`현장에서 정한 숫자 ${SEED} · 다음 장면부터 시상합니다`).waitFor({ timeout: 8000 });
-  assert.equal(await pres.getByRole("button", { name: "숫자 정하기" }).count(), 0, "정한 뒤에는 숫자를 바꿀 수 없다");
+  await pres.getByRole("button", { name: "취소" }).click();
+  // 보통은 "시상 시작"만 누른다: 추첨 숫자를 사이트가 고른다(여섯 자리, 한 번 정하면 못 바꿈)
+  await pres.getByRole("button", { name: "🎁 시상 시작" }).click();
+  await pres.getByText(/추첨 숫자 \d{6} · 다음 장면부터 시상합니다/).waitFor({ timeout: 8000 });
+  SEED = (await prizeIn()).draws.seed;
+  assert.match(SEED, /^\d{6}$/, "사이트가 고른 추첨 숫자");
+  assert.equal(await pres.getByRole("button", { name: "🎁 시상 시작" }).count(), 0, "시작한 뒤에는 숫자를 바꿀 수 없다");
+  assert.equal(await pres.getByRole("button", { name: "숫자 정하기" }).count(), 0, "시작한 뒤에는 숫자를 바꿀 수 없다");
   await shot(admin, "pres-draw-go");
   const before = S.resolvePrizes({ ...(await prizeIn()), withGrand: false }); // 1등을 뽑기 전: 2등 = 응모권 최다 3명, 3등 = 그 3명을 뺀 공감 1위
   assert.equal(before.seed, SEED);
   console.log(`  숫자 ${SEED} → 2등 [${names(before.best).join(", ")}], 3등 ${before.review ? nameByPid[before.review.receiverPid] : "없음(공감 1위가 2등 수상자)"}`);
-  await gPrize.getByText(`현장에서 정한 숫자: ${SEED}`).waitFor();
+  await gPrize.getByText(`사이트 추첨 숫자: ${SEED}`).waitFor();
   assert.equal(await phoneWinners(), 0, "발표 전에는 참여자 화면에 수상자가 없다");
   assert.equal(await gPrize.getByText("발표 전", { exact: true }).count(), 6, "1~6등 모두 발표 전");
 
@@ -1298,8 +1325,9 @@ const step = (s) => console.log("▶", s);
   assert.equal((await prizeIn()).draws.t6, undefined, "확정하기 전에는 뽑지 않는다");
   await pres.getByRole("button", { name: "6등 추첨 확정" }).click();
   const want6 = S.drawOnline((await prizeIn()).tickets, SEED, after.taken);
+  await require("./helpers.cjs").finishOnline(pres, admin);
   if (want6.length === 0) await pres.getByText("당첨자 없음").waitFor({ timeout: 8000 });
-  else { await pres.locator(".pres-person").first().waitFor({ timeout: 8000 }); assert.deepEqual((await presNames()).sort(), names(want6).sort()); }
+  else { await pres.getByText("휴대폰 결과 탭에서 내 이름을 확인하세요").waitFor({ timeout: 8000 }); assert.deepEqual((await presNames()).sort(), names(want6).sort()); }
   const draws = (await prizeIn()).draws;
   assert.deepEqual(draws.t6.winners, want6);
   assert.deepEqual(Object.keys(draws).sort(), ["grand", "seed", "t4", "t6"], "저장하는 것: 숫자, 종이로 뽑힌 이름(1·4등), 6등. 2·3등은 저장하지 않는다(계산한다)");
@@ -1315,7 +1343,7 @@ const step = (s) => console.log("▶", s);
     const mine = S.PRIZE_ORDER.find((pz) => (pz.key === "review" ? after.review?.receiverPid === pidOf["가나"] : (after[pz.key] || []).includes(pidOf["가나"])));
     await gPrize.getByText(`축하해요! 가나님은 ${mine.label}에 뽑혔어요.`).waitFor();
     await gPrize.getByRole("button", { name: "6등 추첨 검증" }).click();
-    await gPrize.getByText("6등 응모권 추첨: 현장 숫자와 응모권 표로 다시 계산한 결과와 같아요").waitFor();
+    await gPrize.getByText("6등 응모권 추첨: 추첨 숫자와 응모권 수로 다시 계산한 결과와 같아요").waitFor();
     console.log(`  참여자 화면: "축하해요! 가나님은 ${mine.label}에 뽑혔어요", '6등 추첨 검증' 통과`);
   }
   {

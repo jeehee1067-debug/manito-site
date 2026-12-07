@@ -1,15 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { doc, onSnapshot, runTransaction, updateDoc } from "firebase/firestore";
+import { doc, onSnapshot, runTransaction, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { useApp, Loading } from "../App.jsx";
-import { LEVEL_LABEL, PHASE } from "../lib/constants.js";
+import { LEVEL_LABEL, PHASE, SCHEDULE, isGoldCard } from "../lib/constants.js";
 import { GOLD_DRAW, PRIZES, TICKET_RULES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS, PRIZE_ORDER, drawOnline, resolvePrizes, verifyOnline } from "../lib/scoring.js";
-import { angelIntro, buildSlides, revealedUpTo } from "../lib/reveal.js";
+import { PROGRAM, angelIntro, buildSlides, onlineShown, revealedUpTo, stageInfo } from "../lib/reveal.js";
 import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
+import { PresenterDeco } from "../xmas.jsx";
+import { Burst, Flash, FxLayer, Rain, Rays, fxSeen, markFx } from "./Fx.jsx";
 
 const resultRef = () => doc(db, "results", "public");
+const stageRef = () => doc(db, "public", "stage");
+// 발표 화면이 넘긴 장면 번호를 남긴다(한 묶음): 결과 문서의 step(참여자 결과 탭이 그 장면까지 열린다) +
+// public/stage(휴대폰 맨 위 "송년회 진행 중 : 지금 차례 …" 줄과 "내 차례" 알림 — StageBar.jsx, lib/reveal.js stageInfo)
+function saveStep(slides, i) {
+  const b = writeBatch(db);
+  b.update(resultRef(), { step: i });
+  b.set(stageRef(), { ...stageInfo(slides, i), at: serverTimestamp() });
+  return b.commit();
+}
 const rankWord = (p) => p.label.split(" ")[0]; // "6등 응모권 추첨" → "6등"
 // 한 장면에 여러 사람이 나올 때 캐릭터 크기: 사람이 많아도 큰 화면 한 장에 다 들어가게 줄인다. 0이면 이름만 보인다.
 const crowdSize = (n) => (n <= 6 ? 110 : n <= 12 ? 84 : n <= 20 ? 64 : n <= 32 ? 48 : 0);
@@ -25,7 +36,7 @@ function Crowd({ pids, nameOf, size, className = "" }) {
     </div>
   );
 }
-const WALL_SPEED = 45; // 칭찬 벽이 흘러가는 빠르기(1초에 몇 px)
+const WALL_SPEED = 45; // 칭찬 한 줄 장면이 흘러가는 빠르기(1초에 몇 px)
 
 // ── 시상·추첨(공개 단계, 발표 화면에서 진행) ─────────────────────────────────────
 // 저장하는 것은 세 가지뿐이다(results/public.draws). 2등·3등과 "겹친 자리 다시 채우기"는 이 값들로 계산한다(scoring.js resolvePrizes).
@@ -73,11 +84,13 @@ async function editPaper(prize, pid, add) {
   });
 }
 async function runOnline() {
+  // 한 명씩 공개하므로, 당첨자를 저장하기 전에 "아직 0명 공개"를 먼저 남긴다(휴대폰에 20명이 한꺼번에 먼저 보이지 않게)
+  await setDoc(stageRef(), { t6n: 0 }, { merge: true }).catch(() => {});
   await runTransaction(db, async (tx) => {
     const cur = (await tx.get(resultRef())).data();
     if (cur.draws?.t6) throw new Error("이미 뽑았어요. 6등 추첨은 다시 할 수 없어요.");
     const res = resolvePrizes(prizeInput(cur));
-    if (res.seed == null) throw new Error("현장 숫자를 먼저 정해 주세요.");
+    if (res.seed == null) throw new Error("시상 시작을 먼저 눌러 주세요.");
     tx.update(resultRef(), { [`draws.${ONLINE_PRIZE.key}`]: { winners: drawOnline(cur.tickets || {}, res.seed, res.taken) } });
   });
 }
@@ -85,7 +98,31 @@ const drawError = (err) => (err?.code ? "저장하지 못했어요. 잠시 뒤 �
 
 // 확정 버튼은 한 번 더 눌러 확인한다. 브라우저 확인창(confirm)은 전체 화면을 풀어 버려서 쓰지 않는다.
 
-// 현장 숫자 넣기
+// 추첨 숫자: 사이트가 스스로 고른다(사용자가 정함, 12/7: "사이트에서 알아서 난수로 골라주면 되는 거 아냐?").
+// 브라우저의 암호용 난수로 여섯 자리. 한 번 저장하면 못 바꾸고(보안 규칙), 저장된 숫자로 누구나 6등을 다시 계산해 볼 수 있다.
+function randomSeed() {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return String(a[0] % 1000000).padStart(6, "0");
+}
+// 시상 시작 버튼(추첨 숫자를 사이트가 고름). 숫자를 직접 정하고 싶을 때만 아래 작은 글씨로 입력 칸을 연다(주사위 등)
+function StartDraw() {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [manual, setManual] = useState(false);
+  async function start() {
+    setBusy(true); setMsg("");
+    try { await saveSeed(randomSeed()); } catch (err) { setMsg(drawError(err)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="stack tight">
+      <button className="pk-btn gold pres-start" disabled={busy} onClick={start}>🎁 시상 시작</button>
+      {msg && <p className="error small" role="alert">{msg}</p>}
+      {manual ? <SeedForm /> : <button type="button" className="text-btn pres-manual" onClick={() => setManual(true)}>추첨 숫자를 직접 정하기</button>}
+    </div>
+  );
+}
+// 추첨 숫자 직접 넣기(예비)
 function SeedForm() {
   const [seed, setSeed] = useState("");
   const [armed, setArmed] = useState(""); // 확인을 기다리는 숫자
@@ -94,7 +131,7 @@ function SeedForm() {
   const s = seed.trim();
   const confirming = Boolean(armed) && armed === s;
   async function go() {
-    if (!s) return setMsg("현장에서 정한 숫자를 먼저 넣어 주세요(예: 참석자가 부른 네 자리 숫자).");
+    if (!s) return setMsg("숫자를 먼저 넣어 주세요(예: 주사위를 굴려 나온 숫자).");
     setMsg("");
     if (!confirming) return setArmed(s);
     setBusy(true);
@@ -104,7 +141,7 @@ function SeedForm() {
     <div className="stack tight">
       <div className="inline">
         <input className="pk-input seed-input" value={seed} maxLength={20} inputMode="numeric"
-          onChange={(e) => setSeed(e.target.value)} placeholder="현장에서 정한 숫자" aria-label="현장 숫자" />
+          onChange={(e) => setSeed(e.target.value)} placeholder="숫자" aria-label="추첨 숫자" />
         <button className="pk-btn gold" disabled={busy} onClick={go}>{confirming ? `숫자 ${armed}로 확정` : "숫자 정하기"}</button>
         {confirming && <button className="pk-btn sm ghost" disabled={busy} onClick={() => setArmed("")}>취소</button>}
       </div>
@@ -182,6 +219,15 @@ function OnlineForm({ ready, why }) {
   );
 }
 
+// 휴대폰 결과 탭의 축하 이펙트: 내 마니또가 열린 순간(id "manito"), 내가 상에 뽑힌 순간(id "win:상"). 기기마다 한 번
+function Celebrate({ id, big = false }) {
+  const { user } = useApp();
+  const [play] = useState(() => !fxSeen(user?.uid, id));
+  useEffect(() => { if (play) markFx(user?.uid, id); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!play) return null;
+  return <FxLayer><Flash y={28} soft={!big} /><Burst y={28} n={big ? 56 : 36} size={big ? 1.2 : 1} /><Rain at={0.3} n={big ? 54 : 30} times={big ? 3 : 1} /></FxLayer>;
+}
+
 export default function Reveal() {
   const { config, isAdmin, nameOf, myPid, myPart } = useApp();
   const [r, setR] = useState(undefined);
@@ -189,6 +235,13 @@ export default function Reveal() {
   const [presenting, setPresenting] = useState(false);
 
   useEffect(() => onSnapshot(resultRef(), (s) => setR(s.exists() ? s.data() : null), () => setR(null)), []);
+  // 발표 화면이 남기는 진행 표시(public/stage — StageBar와 같은 문서라 읽기가 늘지 않는다): 6등을 한 명씩 공개할 때 지금까지 공개한 수
+  const [stage, setStage] = useState(null);
+  const revealPhase = config.phase === PHASE.REVEAL;
+  useEffect(() => {
+    if (!revealPhase) return undefined;
+    return onSnapshot(stageRef(), (s) => setStage(s.exists() ? s.data() : null), () => setStage(null));
+  }, [revealPhase]);
   const slides = useMemo(() => buildSlides(r, nameOf), [r, nameOf]);
 
   if (r === undefined) return <Loading />;
@@ -210,6 +263,12 @@ export default function Reveal() {
   const myManito = r.pairs.find((p) => p.receiverPid === myPid)?.giverPid;
   const mine = myPid ? r.ticketDetail?.[myPid] : null;
   const revealedPairs = r.pairs.filter((p) => pairOpen(p.receiverPid));
+  // 짝을 공개하는 동안(휴대폰): 방금 공개된 짝이 맨 위에 크게, 목록도 내 마니또 바로 아래로 올라온다. 다 공개되면 이름순으로 아래에
+  const livePairs = presentingNow && revealedPairs.length > 0 && !allPairsOpen;
+  const openOrder = slides.slice(0, upto).filter((s) => s.type === "pairShow").map((s) => s.receiverPid);
+  const pairList = livePairs
+    ? openOrder.map((pid) => r.pairs.find((p) => p.receiverPid === pid)).filter(Boolean).reverse()
+    : [...revealedPairs].sort((a, b) => nameOf(a.receiverPid).localeCompare(nameOf(b.receiverPid), "ko"));
   const quickest = noticedTop(r.noticed);
   // 수상자: 무대에서 "겹친 자리 다시 채우기"(refill) 장면이 지나기 전에는 1등을 뽑기 전 모습으로 보인다(무대와 같은 순서로 바뀌게)
   const input = prizeInput(r);
@@ -217,6 +276,9 @@ export default function Reveal() {
   const view = shown.has("refill") ? final : resolvePrizes({ ...input, withGrand: false });
   const started = final.seed != null;
   const hasReview = input.reviews.length > 0;
+  // 6등: 큰 화면에서 한 명씩 공개하는 동안에는 공개된 사람까지만(운영자는 모두)
+  const t6Open = final.t6 ? final.t6.slice(0, isAdmin ? final.t6.length : onlineShown(stage, final.t6.length)) : [];
+  const t6Done = Boolean(final.t6) && t6Open.length === final.t6.length;
   // 1등부터 6등까지 한 줄씩. 참여자에게는 발표된 것만 보인다(운영자는 모두)
   const prizeRows = PRIZE_ORDER.map((prize) => {
     const isBest = prize === PRIZES.bestManito;
@@ -238,7 +300,11 @@ export default function Reveal() {
     } else if (prize.how === "online") {
       if (!final.t6) state = shown.has(`draw_${prize.key}`) ? "곧 뽑아요" : "발표 전";
       else if (!shown.has(`draw_${prize.key}`)) state = "발표 전";
-      else { people = final.t6; if (!people.length) state = "당첨자 없음(응모권이 있는 사람이 앞에서 모두 받았어요)"; }
+      else {
+        people = t6Open;
+        if (!final.t6.length) state = "당첨자 없음(응모권이 있는 사람이 앞에서 모두 받았어요)";
+        else if (t6Open.length < final.t6.length) state = `한 명씩 뽑는 중 (${t6Open.length} / ${final.t6.length})`;
+      }
     } else { // 종이 추첨(1·4·5등)
       const all = prize === PRIZES.grand ? final.grand : view[prize.key];
       if (!shown.has(`draw_${prize.key}`)) state = "발표 전";
@@ -246,6 +312,8 @@ export default function Reveal() {
     }
     return { prize, isBest, isReview, people, state, quote };
   });
+  // 내가 뽑힌 상(발표된 것만): 처음 보일 때 색종이
+  const myWin = myPid ? prizeRows.find((row) => row.people.includes(myPid)) : null;
   const records = [
     shown.has("detective") && quickest && (
       <li key="quick"><strong>가장 먼저 알아챈 사람</strong> {quickest.pids.map(nameOf).join(", ")} <span className="small">({quickest.week}주차부터 계속 맞힘)</span></li>
@@ -268,35 +336,57 @@ export default function Reveal() {
     ),
   ].filter(Boolean);
 
+  const pairsPanel = revealedPairs.length > 0 && (
+    <Panel title={`누가 누구의 마니또였을까 (${revealedPairs.length} / ${r.pairs.length})`}>
+      <ul className="pairs">
+        {pairList.map((p, k) => {
+          const latest = livePairs && k === 0;
+          const me = p.receiverPid === myPid || p.giverPid === myPid;
+          return (
+            <li key={p.giverPid} className={[latest ? "is-latest" : "", me ? "is-me" : ""].join(" ").trim() || undefined}>
+              {latest && <span className="pair-new">방금 공개</span>}
+              <span className="pair-person"><Avatar pid={p.receiverPid} size={latest ? 64 : 40} />{nameOf(p.receiverPid)}</span>
+              <span className="pair-arrow">의 마니또는</span>
+              <span className="pair-person"><Avatar pid={p.giverPid} size={latest ? 64 : 40} /><strong>{nameOf(p.giverPid)}</strong></span>
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+
   return (
     <>
       {presenting && <Presenter r={r} slides={slides} onClose={() => setPresenting(false)} />}
+    <div className="reveal-page">
 
       {isAdmin && config.phase === PHASE.REVEAL && (
         <Panel title="발표 화면">
           <p className="small">
-            송년회 큰 화면에 띄우는 발표 화면이에요. 장면을 넘기면 참여자 휴대폰의 결과 탭도 같은 장면까지만 열려요(무대보다 먼저 결과가 보이지 않게).
+            송년회 큰 화면에 띄우는 발표 화면이에요. 장면을 넘기면 참여자 휴대폰의 결과 탭도 같은 장면까지만 열려요(큰 화면보다 먼저 결과가 보이지 않게).
+            휴대폰 맨 위에는 "송년회 진행 중 : 지금 차례 …" 줄이 뜨고, 짝 공개 때는 카드를 들고 일어날 사람에게 "내 차례" 알림이 떠요.
             지금 참여자에게 열린 장면: {Math.min((r.step ?? slides.length - 1) + 1, slides.length)} / {slides.length}
           </p>
           <div className="inline">
             <button className="pk-btn gold" onClick={() => setPresenting(true)}>발표 화면 열기</button>
-            <button className="pk-btn sm" onClick={() => window.confirm("발표 화면 없이 참여자에게 모든 결과를 한 번에 보일까요?") && updateDoc(resultRef(), { step: slides.length - 1 })}>발표 없이 모두 공개</button>
+            <button className="pk-btn sm" onClick={() => window.confirm("발표 화면 없이 참여자에게 모든 결과를 한 번에 보일까요?") && saveStep(slides, slides.length - 1)}>발표 없이 모두 공개</button>
           </div>
         </Panel>
       )}
 
       {presentingNow && (
         <Dialogue speaker="운영진" tone="gold">
-          지금 무대에서 결과를 발표하고 있어요! 공개된 것부터 여기에 보여요. ({upto} / {slides.length})
+          지금 송년회에서 결과를 발표하고 있어요! 큰 화면에 나온 것부터 여기에 보여요. ({upto} / {slides.length})
         </Dialogue>
       )}
 
       {myPid && (
         <section className="panel target">
-          {pairOpen(myPid) ? <Avatar pid={myManito} size={140} /> : <div className="avatar-mask" aria-hidden="true">?</div>}
+          {pairOpen(myPid) ? <span className="fx-pop-in"><Avatar pid={myManito} size={140} /></span> : <div className="avatar-mask" aria-hidden="true">?</div>}
+          {!isAdmin && pairOpen(myPid) && myManito && <Celebrate id="manito" />}
           <div>
             <span className="dialogue-speaker static">내 마니또는</span>
-            <p className="target-name">{pairOpen(myPid) ? (myManito ? nameOf(myManito) : "-") : "무대에서 공개돼요"}</p>
+            <p className="target-name">{pairOpen(myPid) ? (myManito ? nameOf(myManito) : "-") : "송년회에서 공개돼요"}</p>
             {mine && allPairsOpen && (
               <p className="small">
                 내 응모권 {mine.total}장: 미션 {mine.mission} + 카드 {mine.card ?? mine.hard ?? 0}{mine.cost > 0 ? ` + 비용 카드 ${mine.cost}` : ""} + 인증 입력 {mine.entries}
@@ -311,15 +401,22 @@ export default function Reveal() {
         </section>
       )}
 
+      {livePairs && pairsPanel}
+
       <Panel title="추첨·시상">
-        <p className="small">
+        {!isAdmin && myWin && <Celebrate key={myWin.prize.key} id={`win:${myWin.prize.key}`} big />}
+        {/* 긴 설명은 접어 둔다(세로 휴대폰에서 수상자가 먼저 보이게) */}
+        <details className="how">
+          <summary>어떻게 뽑나요?</summary>
+          <p className="small">
           한 사람은 하나만 받아요. 겹치면 큰 상을 받고, 빈 자리는 다시 채워요.
-          {" "}{PRIZES.bestManito.label}는 응모권이 가장 많은 {PRIZES.bestManito.count}명이에요(동점이면 내 미션에 달린 후기가 받은 공감(♥), 그래도 같으면 현장 숫자로 가려요).
+          {" "}{PRIZES.bestManito.label}는 응모권이 가장 많은 {PRIZES.bestManito.count}명이에요(동점이면 내 미션에 달린 후기가 받은 공감(♥), 그래도 같으면 사이트가 무작위로 가려요).
           {" "}{PRIZES.bestReview.label}은 익명 피드에서 공감(♥)을 가장 많이 받은 후기예요(당사자 두 사람의 공감은 빼고, 동점이면 먼저 쓴 후기).
-          {" "}{[...PAPER_TIERS, PRIZES.grand].map(rankWord).join("·")}은 현장에서 응모권 수만큼 넣은 이름 종이로 뽑고, {rankWord(ONLINE_PRIZE)}은 현장 숫자와 응모권 표로 사이트가 뽑아요.
-        </p>
+          {" "}{[...PAPER_TIERS, PRIZES.grand].map(rankWord).join("·")}은 현장에서 응모권 수만큼 넣은 이름 종이로 뽑고, {rankWord(ONLINE_PRIZE)}은 사이트가 무작위로 뽑아요(응모권이 많을수록 잘 뽑혀요).
+          </p>
+        </details>
         {isAdmin && config.phase === PHASE.REVEAL && !final.t6 && <p className="small note">시상은 위 "발표 화면"에서 진행해요(숫자 정하기, 종이로 뽑힌 이름 입력, {rankWord(ONLINE_PRIZE)} 추첨).</p>}
-        {started && <p className="small muted">현장에서 정한 숫자: {final.seed}</p>}
+        {started && <p className="small muted">사이트 추첨 숫자: {final.seed} (이 숫자와 응모권 수로 누구나 다시 계산해 볼 수 있어요)</p>}
         <ol className="draws">
           {prizeRows.map(({ prize, isBest, people, state, quote }) => (
             <li key={prize.label} className={prize === PRIZES.grand ? "draw grand" : "draw"}>
@@ -331,7 +428,7 @@ export default function Reveal() {
                 <div className="winner-row">
                   {people.map((pid) => (
                     <span key={pid} className={pid === myPid ? "winner me" : "winner"}>
-                      <Avatar pid={pid} size={48} /><span>{nameOf(pid)}</span>
+                      <Avatar pid={pid} size={56} /><span className="winner-name">{nameOf(pid)}</span>
                       {isBest && <span className="small muted">{r.tickets?.[pid] ?? 0}장{r.tieBreak?.[pid] ? ` · ♥ ${r.tieBreak[pid]}` : ""}</span>}
                     </span>
                   ))}
@@ -344,7 +441,11 @@ export default function Reveal() {
         </ol>
         {final.t6 && myPid && shown.has(`draw_${ONLINE_PRIZE.key}`) && (
           <p className="note" role="status">
-            {(() => { const mineP = prizeOf(final, myPid) || (final.t6.includes(myPid) ? ONLINE_PRIZE : null); return mineP ? `축하해요! ${nameOf(myPid)}님은 ${mineP.label}에 뽑혔어요.` : "이번에는 뽑히지 않았어요. 3주 동안 수고하셨어요!"; })()}
+            {(() => {
+              const mineP = prizeOf(final, myPid) || (t6Open.includes(myPid) ? ONLINE_PRIZE : null);
+              if (mineP) return `축하해요! ${nameOf(myPid)}님은 ${mineP.label}에 뽑혔어요.`;
+              return t6Done ? "이번에는 뽑히지 않았어요. 3주 동안 수고하셨어요!" : `지금 ${rankWord(ONLINE_PRIZE)}을 한 명씩 뽑고 있어요. 큰 화면을 봐 주세요!`;
+            })()}
           </p>
         )}
         {final.t6 && (isAdmin || shown.has(`draw_${ONLINE_PRIZE.key}`)) && (
@@ -352,7 +453,7 @@ export default function Reveal() {
             <button type="button" className="pk-btn sm" onClick={() => setCheck(verifyOnline(input))}>{rankWord(ONLINE_PRIZE)} 추첨 검증</button>
             {check && (
               <p className={check.ok ? "small" : "error"} role="status">
-                {ONLINE_PRIZE.label}: {check.ok ? "현장 숫자와 응모권 표로 다시 계산한 결과와 같아요" : "다시 계산한 결과와 달라요! 운영진에게 알려 주세요"}
+                {ONLINE_PRIZE.label}: {check.ok ? "추첨 숫자와 응모권 수로 다시 계산한 결과와 같아요" : "다시 계산한 결과와 달라요! 운영진에게 알려 주세요"}
               </p>
             )}
           </div>
@@ -372,22 +473,10 @@ export default function Reveal() {
         </Panel>
       )}
 
-      {revealedPairs.length > 0 && (
-        <Panel title={`누가 누구의 마니또였을까 (${revealedPairs.length} / ${r.pairs.length})`}>
-          <ul className="pairs">
-            {[...revealedPairs].sort((a, b) => nameOf(a.receiverPid).localeCompare(nameOf(b.receiverPid), "ko")).map((p) => (
-              <li key={p.giverPid}>
-                <span className="pair-person"><Avatar pid={p.receiverPid} size={40} />{nameOf(p.receiverPid)}</span>
-                <span className="pair-arrow">의 마니또는</span>
-                <span className="pair-person"><Avatar pid={p.giverPid} size={40} /><strong>{nameOf(p.giverPid)}</strong></span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
+      {!livePairs && pairsPanel}
 
       {shown.has("praise") && (
-        <Panel title="칭찬 벽">
+        <Panel title="올해의 칭찬 한 줄">
           <div className="wall">
             {(r.praises || []).map((p, i) => (
               <Dialogue key={i} speaker={`to. ${nameOf(p.receiverPid)}`} tone="gold">{p.message}</Dialogue>
@@ -395,12 +484,13 @@ export default function Reveal() {
           </div>
         </Panel>
       )}
+    </div>
     </>
   );
 }
 
 // 가장 먼저 알아챈 사람: 알아챈 주차가 가장 이른 사람들(최종 지목에서야 맞힌 4는 제외)
-// 발표 화면의 칭찬 벽: 카드가 한 화면을 넘으면 위로 천천히 흘러간다.
+// 발표 화면의 "올해의 칭찬 한 줄": 카드가 한 화면을 넘으면 위로 천천히 흘러간다.
 // 마지막 카드까지 보이도록 실제 높이를 재서 흘러갈 거리와 시간을 정한다(카드 수와 상관없이 정해진 비율만 움직이면 뒤쪽 카드가 끝내 안 보인다).
 function PraiseWall({ praises, nameOf }) {
   const wall = useRef(null);
@@ -460,8 +550,11 @@ function PartBoardList({ r, myPart, showWinner = true, big = false }) {
 // 넘긴 장면 번호를 results/public.step에 남긴다(가장 멀리 간 장면). 참여자 결과 탭은 그 장면까지만 열린다.
 // 무대에서는 이름이 잠깐 뒤에 나오므로(짝·2등·3등), 휴대폰에 먼저 보이지 않게 그만큼 늦게 남긴다.
 // 종이 추첨·6등 장면은 현장에서 뽑아 입력하는 것이 곧 발표라 바로 남긴다.
-const SPIN_MS = 1500; // 6등: 이름이 돌아가는 시간(연출)
-const revealDelay = (slide) => (["paper", "refill", "online", "drawGo"].includes(slide.type) ? 300 : 1800);
+const T6_GAP_MS = 3000; // 6등: 한 명씩 공개하는 간격(사용자가 정함, 12/7: "약 3초 간격으로 한 명씩")
+// 2·3등은 두구두구(BEST_SUS)가 끝난 뒤에 이름이 나오므로 조금 더 늦게 남긴다.
+const PAIR_SUS = 1; // 짝 공개: 실루엣으로 뜸 들이는 시간(초)
+const BEST_SUS = 1.8; // 2등: 두구두구 시간(초)
+const revealDelay = (slide) => (["paper", "refill", "online", "drawGo"].includes(slide.type) ? 300 : ["best", "bestReview"].includes(slide.type) ? 2600 : 1800);
 function Presenter({ r, slides, onClose }) {
   const { nameOf } = useApp();
   const [i, setI] = useState(() => Math.min(r.step ?? 0, slides.length - 1));
@@ -474,7 +567,7 @@ function Presenter({ r, slides, onClose }) {
   // 이 장면에서 할 일이 남았으면 다음으로 넘어가지 않는다(숫자 정하기, 종이로 뽑힌 이름 입력, 겹친 자리 다시 뽑기).
   // 자리를 비워 둔 채 넘어가야 하면 "비워 두고 넘어가기"를 누른다.
   const [skipped, setSkipped] = useState(() => new Set());
-  const todo = slide.type === "drawGo" ? (started ? "" : "숫자를 정해야 다음 장면으로 넘어가요")
+  const todo = slide.type === "drawGo" ? (started ? "" : "\"시상 시작\"을 눌러야 다음 장면으로 넘어가요")
     : slide.type === "paper" && !res.t6 && res.open[slide.prize.key] > 0 && (slide.prize === PRIZES.grand || res.grand.length === 0) ? `${rankWord(slide.prize)} ${res.open[slide.prize.key]}자리를 더 입력해야 넘어가요`
       : slide.type === "refill" && !res.t6 && PAPER_TIERS.some((t) => res.open[t.key] > 0) ? "비게 된 자리를 다시 뽑아 입력해야 넘어가요"
         : "";
@@ -482,9 +575,11 @@ function Presenter({ r, slides, onClose }) {
   const canSkip = mustDraw && slide.type !== "drawGo";
   const go = (d) => { if (d > 0 && mustDraw) return; setI((x) => Math.max(0, Math.min(last, x + d))); };
 
+  // 발표 화면을 열면 지금 장면을 휴대폰 "지금 차례" 줄에 한 번 남긴다(첫 장면 "오늘의 식순"은 장면 번호가 0이라 아래에서는 남기지 않는다)
+  useEffect(() => { if (i >= (r.step ?? 0)) saveStep(slides, i).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (i <= (r.step ?? -1)) return undefined;
-    const t = setTimeout(() => updateDoc(resultRef(), { step: i }).catch(() => {}), revealDelay(slide));
+    const t = setTimeout(() => saveStep(slides, i).catch(() => {}), revealDelay(slide));
     return () => clearTimeout(t);
   }, [i, r.step]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -507,21 +602,25 @@ function Presenter({ r, slides, onClose }) {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else rootRef.current?.requestFullscreen?.().catch(() => {});
   }
-  const skipPairs = () => setI(Math.max(i, slides.findIndex((s) => s.id === "detective")));
+  const skipPairs = () => setI(Math.max(i, slides.findIndex((s) => s.id === "sec3")));
   const pairCount = slides.filter((s) => s.type === "pairShow").length;
+  // 장면 왼쪽 위의 지금 식순(엽서의 번호와 제목). 식순 제목이 크게 나오는 장면에는 없다
+  const chip = slide.sec > 0 && !["intro", "chainIntro", "section"].includes(slide.type) ? PROGRAM.find((p) => p.n === slide.sec) : null;
   // 추첨한 뒤 발표가 끝나기 전에 닫으면 운영자 화면(결과 탭)에 아직 발표하지 않은 당첨자까지 보인다
   const close = () => {
     if (started && i < last && !window.confirm("발표 화면을 닫을까요?\n\n닫으면 이 화면(운영자 결과 탭)에 아직 발표하지 않은 당첨자까지 모두 보여요. 큰 화면에 띄워 둔 상태라면 발표를 마친 뒤에 닫아 주세요.")) return;
-    if (i > (r.step ?? -1)) updateDoc(resultRef(), { step: i }).catch(() => {}); // 늦게 남기려던 장면 번호를 닫기 전에 남긴다
+    if (i > (r.step ?? -1)) saveStep(slides, i).catch(() => {}); // 늦게 남기려던 장면 번호를 닫기 전에 남긴다
     onClose();
   };
 
   return (
     <div className="presenter" ref={rootRef} role="dialog" aria-label="발표 화면">
+      <PresenterDeco />
+      {chip && <div className="pres-sec-chip"><span className="pres-num">{chip.n}</span>{chip.title}</div>}
       <div className="pres-stage" key={slide.id}>
         <Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} />
       </div>
-      <div className="pres-controls">
+      <div className={mustDraw ? "pres-controls need" : "pres-controls"}>
         <button className="pk-btn sm" onClick={() => go(-1)} disabled={i === 0}>◀ 이전</button>
         <span className="small">{i + 1} / {slides.length}</span>
         <button className="pk-btn main" onClick={() => go(1)} disabled={i === last || mustDraw}>다음 ▶</button>
@@ -540,25 +639,243 @@ function Presenter({ r, slides, onClose }) {
   );
 }
 
+// 식순 제목(엽서처럼 금색 동그라미 번호 + 제목 + 한 줄)
+function SectionTitle({ p }) {
+  return (
+    <div className="pres-section">
+      <span className="pres-num big pop">{p.n}</span>
+      <h1 className="pres-title">{p.title}</h1>
+      <p className="pres-sub gold">{p.sub}</p>
+    </div>
+  );
+}
+// 식순 5개 중 지금 어디인지(지난 것은 흐리게)
+function ProgramDots({ now }) {
+  return (
+    <ol className="pres-dots" aria-label={`식순 ${now} / ${PROGRAM.length}`}>
+      {PROGRAM.map((p) => <li key={p.n} className={p.n === now ? "is-now" : p.n < now ? "is-done" : ""}>{p.n}</li>)}
+    </ol>
+  );
+}
+
+const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+// 0부터 세어 올라가는 숫자(결산 영상)
+function CountUp({ to = 0, ms = 1100 }) {
+  const [v, setV] = useState(() => (reducedMotion() ? to : 0));
+  useEffect(() => {
+    if (reducedMotion()) { setV(to); return undefined; }
+    let raf;
+    const t0 = performance.now();
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / ms);
+      setV(Math.round(to * (1 - (1 - k) ** 3)));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [to, ms]);
+  return <>{v.toLocaleString("ko-KR")}</>;
+}
+
+// ── 식순 1번 "3주 결산의 시간": 자동으로 흘러가는 결산 영상(사용자가 정함, 12/7: "3주간의 결산 영상") ─────────────
+// 숫자는 집계 때 정해진다(results/public.stats, stats.recap — lib/recap.js). 이름·짝·파트별 숫자는 없다(짝 공개 전 장면).
+// 한 화면씩 RECAP_MS마다 넘어가고 마지막 화면에서 멈춘다. 아래 점을 누르면 그 화면으로 간다. 다음 장면은 평소처럼 "다음 ▶".
+const RECAP_MS = 4500;
+const LEVEL_TILES = [["easy", "쉬움"], ["normal", "보통"], ["hard", "도전"], ["gold", "✨ 황금"], ["praise", "칭찬만"]];
+const ymd = (d) => { const [, m, dd] = d.split("-").map(Number); return `${m}.${dd}`; };
+function recapFrames(r) {
+  const s = r.stats || {};
+  const x = s.recap || null;
+  const f = ["open"];
+  if (s.people != null) f.push("people");
+  if (x && Object.keys(x.weeks || {}).length > 0) f.push("weeks");
+  if (x || s.missions != null) f.push("missions");
+  if (x?.popular?.length > 0) f.push("popular");
+  if (x?.messages > 0) f.push("words");
+  if (s.reviews != null) f.push("feed");
+  if (x?.guesses > 0 || s.angelMissions > 0) f.push("guess");
+  f.push("outro");
+  return f;
+}
+function Recap({ r }) {
+  const frames = recapFrames(r);
+  const [k, setK] = useState(0);
+  useEffect(() => {
+    if (k >= frames.length - 1) return undefined;
+    const t = setTimeout(() => setK(k + 1), k === 0 ? 3500 : RECAP_MS);
+    return () => clearTimeout(t);
+  }, [k, frames.length]);
+  const s = r.stats || {};
+  const x = s.recap || {};
+  const start = SCHEDULE.find((e) => e.kind === "week")?.date;
+  const party = SCHEDULE.find((e) => e.kind === "party")?.date;
+  const days = start && party ? Math.round((new Date(party) - new Date(start)) / 86400000) : null;
+  const doneTotal = Object.values(x.levels || {}).reduce((a, b) => a + b, 0);
+  const people = x.faces || [...new Set((r.pairs || []).map((p) => p.giverPid))];
+  const f = frames[k];
+  let body;
+  if (f === "open") {
+    body = (
+      <>
+        <ProgramDots now={1} />
+        <SectionTitle p={PROGRAM[0]} />
+        {start && party && <p className="pres-dates">{ymd(start)} → {ymd(party)}{days ? ` · ${days}일` : ""}</p>}
+      </>
+    );
+  } else if (f === "people") {
+    body = (
+      <>
+        <p className="pres-kicker">함께한 사람</p>
+        <p className="pres-big"><CountUp to={s.people} />명</p>
+        <p className="pres-sub">3주 동안 서로를 몰래 챙겼어요</p>
+        {people.length > 0 && (
+          <div className="pres-row dense recap-crowd">
+            {people.map((pid, j) => <span key={pid} className="recap-face" style={{ animationDelay: `${Math.min(j * 25, 1200)}ms` }}><Avatar pid={pid} size={people.length > 40 ? 46 : 56} /></span>)}
+          </div>
+        )}
+      </>
+    );
+  } else if (f === "weeks") {
+    body = (
+      <>
+        <p className="pres-kicker">주차별 미션 완료율</p>
+        <div className="recap-bars">
+          {Object.entries(x.weeks).sort(([a], [b]) => a - b).map(([w, pct]) => (
+            <div key={w} className="recap-bar">
+              <span className="recap-bar-label">{w}주차</span>
+              <span className="recap-bar-track"><i style={{ width: `${pct}%` }} /></span>
+              <b className="recap-bar-num"><CountUp to={pct} />%</b>
+            </div>
+          ))}
+        </div>
+      </>
+    );
+  } else if (f === "missions") {
+    body = (
+      <>
+        <p className="pres-kicker">완료한 미션</p>
+        <p className="pres-big"><CountUp to={doneTotal || s.missions || 0} />개</p>
+        {doneTotal > 0 && (
+          <div className="recap-tiles">
+            {LEVEL_TILES.filter(([key]) => (x.levels?.[key] || 0) > 0).map(([key, label]) => (
+              <span key={key} className={`recap-tile lv-${key}`}><small>{label}</small><b><CountUp to={x.levels[key]} /></b></span>
+            ))}
+          </div>
+        )}
+        {x.how && (x.how.real + x.how.site > 0) && (
+          <p className="pres-sub">실물 전달 <b>{x.how.real}</b>번 · 사이트 쪽지 <b>{x.how.site}</b>번{x.cost > 0 ? <> · 돈이 드는 미션 <b>{x.cost}</b>번</> : null}</p>
+        )}
+      </>
+    );
+  } else if (f === "popular") {
+    body = (
+      <>
+        <p className="pres-kicker">가장 많이 고른 카드</p>
+        <ol className="recap-cards">
+          {x.popular.map((c, j) => (
+            <li key={c.title} className="pop" style={{ animationDelay: `${j * 350}ms` }}>
+              <span className="recap-rank">{j + 1}</span>
+              <span className={c.gold ? "pres-tag gold" : "pres-tag"}>{c.gold ? "황금" : LEVEL_LABEL[c.level] || ""}</span>
+              <span className="recap-card-title">{c.title}</span>
+              <b className="recap-card-n">{c.n}번</b>
+            </li>
+          ))}
+        </ol>
+      </>
+    );
+  } else if (f === "words") {
+    body = (
+      <>
+        <p className="pres-kicker">3주 동안 마니또가 보낸 글</p>
+        <p className="pres-big"><CountUp to={x.messages} />통</p>
+        <p className="pres-sub">모두 <b><CountUp to={x.chars} ms={1600} /></b>자</p>
+        <p className="pres-sub">
+          {[x.notes > 0 && `추가 쪽지 ${x.notes}통`, x.praise > 0 && `칭찬 카드 ${x.praise}장`, x.toManito > 0 && `대상이 보낸 "마니또에게 한마디" ${x.toManito}번`].filter(Boolean).join(" · ")}
+        </p>
+      </>
+    );
+  } else if (f === "feed") {
+    body = (
+      <>
+        <p className="pres-kicker">익명 피드</p>
+        <div className="recap-pair">
+          <p className="pres-big"><small>후기</small><CountUp to={s.reviews} />개</p>
+          <p className="pres-big"><small>공감</small>♥ <CountUp to={s.likes || 0} /></p>
+        </div>
+      </>
+    );
+  } else if (f === "guess") {
+    body = (
+      <>
+        <p className="pres-kicker">누가 내 마니또일까?</p>
+        {x.guesses > 0 && <p className="pres-big"><small>매주 남긴 추측</small><CountUp to={x.guesses} />번</p>}
+        {s.angelMissions > 0 && <p className="pres-sub">마니또가 바빴던 분을 위한 수호천사 미션도 <b>{s.angelMissions}</b>번</p>}
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <h1 className="pres-title pop">3주 동안 정말 고마웠어요!</h1>
+        <p className="pres-sub gold">{(r.partBoard || []).length > 0 ? "이제 파트 대항전 결과를 볼까요?" : "이제 마니또를 공개합니다"}</p>
+      </>
+    );
+  }
+  return (
+    <div className="pres-center wide recap" data-frame={f}>
+      <div className="recap-frame" key={f}>{body}</div>
+      <div className="recap-nav" role="group" aria-label="결산 영상">
+        {frames.map((name, j) => (
+          <button key={name} type="button" className={j === k ? "is-on" : j < k ? "is-done" : ""} aria-label={`결산 ${j + 1}번째 화면`} aria-current={j === k ? "step" : undefined} onClick={() => setK(j)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Slide({ r, slide, nameOf, pairCount }) {
   const s = r.stats || {};
   switch (slide.type) {
-    case "intro":
+    case "program":
+      // 시작 전(입장·착석): 엽서와 같은 오늘의 식순
       return (
         <div className="pres-center">
-          <p className="pres-kicker">S1FA 마니또</p>
-          <h1 className="pres-title">결과 발표</h1>
-          <div className="pres-stats">
-            {s.people != null && <span><b>{s.people}</b>명이 참여</span>}
-            {s.missions != null && <span><b>{s.missions}</b>개의 미션</span>}
-            {s.notes != null && <span><b>{s.notes}</b>통의 추가 쪽지</span>}
-            {s.reviews != null && <span><b>{s.reviews}</b>개의 후기</span>}
-            {s.likes != null && <span><b>{s.likes}</b>번의 공감</span>}
-            {s.toManito != null && <span><b>{s.toManito}</b>번의 "마니또에게 한마디"</span>}
-            {s.angelMissions > 0 && <span><b>{s.angelMissions}</b>번의 수호천사 미션</span>}
-          </div>
+          <p className="pres-kicker">S1FA 마니또 송년회</p>
+          <h1 className="pres-title pres-program-title">오늘의 식순</h1>
+          <ol className="pres-program">
+            {PROGRAM.map((p) => (
+              <li key={p.n}><span className="pres-num">{p.n}</span><span className="pres-program-text"><b>{p.title}</b><small>{p.sub}</small></span></li>
+            ))}
+          </ol>
         </div>
       );
+    case "cardWrite":
+      // 시작 전: 자리의 크리스마스 카드에 내 마니또에게 한두 줄(마니또가 공개되면 대상이 걸어가 직접 건넨다)
+      return (
+        <div className="pres-center">
+          <p className="pres-kicker">시작하기 전에</p>
+          <h1 className="pres-title">카드를 써 주세요</h1>
+          <div className="pres-letter">
+            <p>자리에 놓인 크리스마스 카드에</p>
+            <p className="pres-letter-big">"3주 동안 나를 챙겨 준 <b>내 마니또</b>에게"</p>
+            <p>한두 줄 써 주세요</p>
+          </div>
+          <ul className="pres-steps">
+            <li>받는 사람 이름은 비워 두세요. 아직 누군지 모르니까요!</li>
+            <li>마니또가 공개되면 카드를 들고 가서 직접 건네요</li>
+          </ul>
+        </div>
+      );
+    case "section": {
+      const p = PROGRAM.find((x) => x.n === slide.sec);
+      return (
+        <div className="pres-center">
+          <ProgramDots now={p.n} />
+          <SectionTitle p={p} />
+        </div>
+      );
+    }
+    case "intro":
+      return <Recap r={r} />;
     case "parts":
       return (
         <div className="pres-center wide">
@@ -580,9 +897,14 @@ function Slide({ r, slide, nameOf, pairCount }) {
     case "chainIntro":
       return (
         <div className="pres-center">
-          <h1 className="pres-title">이제 정체를 공개합니다</h1>
-          <p className="pres-sub">공개된 마니또가 다음 차례의 주인공이 돼요. 이름이 불리면 자리에서 일어나 주세요!</p>
-          <p className="pres-sub small">{pairCount}쌍</p>
+          <ProgramDots now={2} />
+          <SectionTitle p={PROGRAM[1]} />
+          <ol className="pres-steps">
+            <li>내 이름이 불리면 <b>카드를 들고</b> 일어나요</li>
+            <li>마니또가 공개되면 마니또 자리로 가서 카드를 건네요</li>
+            <li>공개된 마니또가 다음 차례의 주인공이 돼요</li>
+          </ol>
+          <p className="pres-sub">모두 {pairCount}쌍</p>
         </div>
       );
     case "pairAsk": {
@@ -590,7 +912,7 @@ function Slide({ r, slide, nameOf, pairCount }) {
       return (
         <div className="pres-center">
           <p className="pres-kicker">{slide.i + 1} / {pairCount}</p>
-          <Avatar pid={slide.receiverPid} size={180} />
+          <div className="pres-spot"><Avatar pid={slide.receiverPid} size={170} /></div>
           <h1 className="pres-title">{nameOf(slide.receiverPid)}님의 마니또는…?</h1>
           <p className="pres-sub">{guess ? `${nameOf(slide.receiverPid)}님이 지목한 사람: ${nameOf(guess)}` : "최종 지목을 하지 않았어요"}</p>
         </div>
@@ -603,16 +925,27 @@ function Slide({ r, slide, nameOf, pairCount }) {
       const story = r.story?.[slide.giverPid] || [];
       return (
         <div className="pres-center">
+          {/* 실루엣이 떨리다가 번쩍 하고 드러난다(맞혔으면 금빛, 끝까지 숨었으면 푸른 색종이). 쌍이 많아 번쩍임은 약하게 */}
+          <FxLayer><Flash at={PAIR_SUS * 0.9} y={34} soft /><Burst at={PAIR_SUS * 0.93} y={34} n={36} tone={correct ? "gold" : "hide"} /></FxLayer>
           <p className="pres-kicker">{nameOf(slide.receiverPid)}님의 마니또는</p>
-          <div className="pop"><Avatar pid={slide.giverPid} size={200} /></div>
-          <h1 className="pres-title pop">{nameOf(slide.giverPid)}</h1>
-          <p className={correct ? "pres-badge ok" : "pres-badge"}>
+          <div className="pres-spot">
+            <Rays at={PAIR_SUS} />
+            <span className="fx-sil" style={{ "--sus": `${PAIR_SUS}s` }}><Avatar pid={slide.giverPid} size={170} /></span>
+          </div>
+          <h1 className="pres-title fx-name" style={{ "--at": `${PAIR_SUS * 0.95}s` }}>{nameOf(slide.giverPid)}</h1>
+          <p className={correct ? "pres-badge ok fx-stamp" : "pres-badge fx-stamp"} style={{ "--at": `${PAIR_SUS + 0.45}s` }}>
             {correct ? (week && week < 4 ? `정답! ${week}주차부터 알고 있었어요` : "정답! 맞혔어요") : "끝까지 들키지 않았어요 · 은신 성공"}
           </p>
           {story.some((x) => x.done) && (
-            <ul className="pres-story">
+            <ul className="pres-story fx-fade" style={{ "--at": `${PAIR_SUS + 0.8}s` }}>
               {story.filter((x) => x.done).map((x) => (
-                <li key={x.slot}>{x.slot}주차 {x.level && LEVEL_LABEL[x.level] ? `[${LEVEL_LABEL[x.level]}] ` : ""}{x.level === "praise" ? "칭찬 카드" : x.text}{x.redeemed ? " ✔" : ""}</li>
+                <li key={x.slot}>
+                  <span className={isGoldCard({ text: x.text }) ? "pres-tag gold" : "pres-tag"}>
+                    {x.slot}주차 · {x.level === "praise" ? "칭찬" : isGoldCard({ text: x.text }) ? "황금" : LEVEL_LABEL[x.level] || ""}
+                  </span>
+                  <span className="pres-story-text">{x.level === "praise" ? "칭찬 카드" : x.text}</span>
+                  {x.redeemed && <span className="pres-check" aria-label="인증됨">✔</span>}
+                </li>
               ))}
             </ul>
           )}
@@ -661,8 +994,9 @@ function Slide({ r, slide, nameOf, pairCount }) {
               : (
                 <>
                   <p className="pres-sub">가장 많은 공감을 받은 후기{rv.likes ? ` ♥ ${rv.likes}` : ""}</p>
+                  <FxLayer><Flash at={1.3} y={62} /><Burst at={1.35} y={58} n={48} /><Rain at={1.6} n={30} /></FxLayer>
                   <blockquote className="pres-quote">{rv.review}</blockquote>
-                  <h1 className="pres-title pop delay">{nameOf(rv.receiverPid)}</h1>
+                  <h1 className="pres-title fx-name" style={{ "--at": "1.4s" }}>{nameOf(rv.receiverPid)}</h1>
                 </>
               )}
         </div>
@@ -680,10 +1014,15 @@ function Slide({ r, slide, nameOf, pairCount }) {
             : !pid ? <p className="pres-sub">수상자 없음 (응모권이 있는 사람이 모자라요)</p>
               : (
                 <>
-                  <p className="pres-sub drum">응모권이 가장 많은 {PRIZES.bestManito.count}명 · 두구두구…</p>
-                  <div className="pop delay"><Avatar pid={pid} size={200} /></div>
-                  <h1 className="pres-title pop delay">{nameOf(pid)}</h1>
-                  <p className="pres-sub pop delay">응모권 {r.tickets?.[pid] ?? 0}장{r.tieBreak?.[pid] ? ` · 미션 후기 공감 ♥ ${r.tieBreak[pid]}` : ""}</p>
+                  {/* 두구두구: 실루엣이 떨리다가 번쩍, 색종이 폭죽과 금빛 햇살 */}
+                  <FxLayer><Flash at={BEST_SUS * 0.93} y={42} /><Burst at={BEST_SUS * 0.95} y={42} n={56} size={1.15} /><Rain at={BEST_SUS + 0.2} n={36} /></FxLayer>
+                  <p className="pres-sub drum"><span className="fx-drum">응모권이 가장 많은 {PRIZES.bestManito.count}명 · 두구두구…</span></p>
+                  <div className="pres-spot">
+                    <Rays at={BEST_SUS} />
+                    <span className="fx-sil" style={{ "--sus": `${BEST_SUS}s` }}><Avatar pid={pid} size={200} /></span>
+                  </div>
+                  <h1 className="pres-title fx-name" style={{ "--at": `${BEST_SUS * 0.97}s` }}>{nameOf(pid)}</h1>
+                  <p className="pres-sub fx-fade" style={{ "--at": `${BEST_SUS + 0.4}s` }}>응모권 {r.tickets?.[pid] ?? 0}장{r.tieBreak?.[pid] ? ` · 미션 후기 공감 ♥ ${r.tieBreak[pid]}` : ""}</p>
                 </>
               )}
         </div>
@@ -692,7 +1031,8 @@ function Slide({ r, slide, nameOf, pairCount }) {
     case "praise":
       return (
         <div className="pres-center wide">
-          <h2 className="pres-h2">칭찬 벽</h2>
+          <p className="pres-kicker">3주차, 마니또가 몰래 건넨</p>
+          <h2 className="pres-h2">올해의 칭찬 한 줄</h2>
           <PraiseWall praises={r.praises || []} nameOf={nameOf} />
         </div>
       );
@@ -749,32 +1089,63 @@ function Slide({ r, slide, nameOf, pairCount }) {
   }
 }
 
-// 시상 시작 장면: 현장 숫자를 정한다. 이 숫자로 2등 동점을 가르고 6등을 사이트가 뽑는다(한 번 정하면 바꿀 수 없다).
+// 시상 시작 장면: "시상 시작"을 누르면 사이트가 추첨 숫자를 고른다. 이 숫자로 2등 동점을 가르고 6등을 사이트가 뽑는다(한 번 정하면 바꿀 수 없다).
 function DrawGoSlide({ r }) {
   const seed = r.draws?.seed;
   return (
     <div className="pres-center wide">
       <p className="pres-kicker">시상·추첨</p>
-      <h1 className="pres-title">먼저 숫자 하나!</h1>
+      <h1 className="pres-title">시상을 시작합니다!</h1>
       <p className="pres-sub">
-        참석자가 부른 숫자를 넣어 주세요. 2등 동점을 가르고 {rankWord(ONLINE_PRIZE)} 사이트 추첨에 써요.
-        {" "}{[...PAPER_TIERS, PRIZES.grand].map(rankWord).join("·")}은 통에서 이름 종이를 직접 뽑아요. 한 사람은 하나만 받아요.
+        {[PRIZES.bestManito, PRIZES.bestReview].map(rankWord).join("·")}은 3주 동안의 기록으로,
+        {" "}{[...PAPER_TIERS, PRIZES.grand].map(rankWord).join("·")}은 통에서 이름 종이를 직접 뽑아서,
+        {" "}{rankWord(ONLINE_PRIZE)}은 사이트가 무작위로 뽑아요. <b>한 사람은 상 하나만</b> 받아요.
       </p>
       {seed
-        ? <p className="pres-sub pop">현장에서 정한 숫자 {seed} · 다음 장면부터 시상합니다</p>
-        : <SeedForm />}
+        ? (
+          <>
+            <p className="pres-sub pop">추첨 숫자 {seed} · 다음 장면부터 시상합니다</p>
+            <p className="pres-note">추첨 숫자는 사이트가 {rankWord(ONLINE_PRIZE)}을 뽑을 때(그리고 {rankWord(PRIZES.bestManito)}이 응모권·공감까지 같을 때) 쓰는 무작위 숫자예요. 결과 탭에서 누구나 다시 계산해 볼 수 있어요.</p>
+          </>
+        )
+        : <StartDraw />}
     </div>
   );
 }
 
 // 수상자 줄(큰 화면)
-function WinnerRow({ r, prize, pids, nameOf, removable }) {
+// slots: 아직 공개 전인 자리 수(6등을 한 명씩 공개할 때 선물 상자로 보인다). 캐릭터 크기는 전체 인원 기준이라 한 명씩 늘어도 그대로다
+// 이 장면을 보고 있는 동안 새로 늘어난 사람(방금 뽑힌 이름). 장면에 다시 들어왔을 때 이미 있던 사람은 넣지 않는다
+function useAdded(list) {
+  const seen = useRef(null);
+  const [fx, setFx] = useState({ n: 0, pids: [] });
+  const key = list.join(",");
+  useEffect(() => {
+    const prev = seen.current;
+    seen.current = list;
+    if (!prev) return;
+    const added = list.filter((pid) => !prev.includes(pid));
+    if (added.length) setFx((x) => ({ n: x.n + 1, pids: added }));
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return fx;
+}
+
+// fresh: 방금 뽑힌 사람(금빛 고리), spot: 캐릭터 뒤 금빛 햇살과 반짝이는 이름(1등)
+function WinnerRow({ r, prize, pids, nameOf, removable, slots = 0, fresh = [], spot = false }) {
+  const all = pids.length + slots;
+  const px = all > 6 ? 64 : all > 1 ? 110 : 200;
   return (
-    <div className="pres-row winners">
+    <div className={spot ? "pres-row winners is-spot" : "pres-row winners"}>
       {pids.map((pid) => (
-        <span key={pid} className="pres-person pop">
-          <Avatar pid={pid} size={pids.length > 6 ? 64 : pids.length > 1 ? 110 : 200} /><b>{nameOf(pid)}</b>
+        <span key={pid} className={fresh.includes(pid) ? "pres-person pop is-new" : "pres-person pop"}>
+          {spot ? <span className="pres-spot"><Rays /><Avatar pid={pid} size={px} /></span> : <Avatar pid={pid} size={px} />}
+          <b className={spot ? "fx-name" : undefined}>{nameOf(pid)}</b>
           {removable && <RemoveName r={r} prize={prize} pid={pid} />}
+        </span>
+      ))}
+      {Array.from({ length: slots }, (_, k) => (
+        <span key={`slot${k}`} className="pres-person is-slot" aria-hidden="true">
+          <span className="pres-slot" style={{ height: px, width: Math.round(px * 0.56) }}>🎁</span><b>?</b>
         </span>
       ))}
     </div>
@@ -791,8 +1162,18 @@ function PaperSlide({ r, prize, nameOf }) {
   const list = isGrand ? res.grand : before[prize.key];
   const canEdit = isGrand || res.grand.length === 0; // 1등을 뽑은 뒤에는 4·5등 장면에서 고치지 않는다
   const overlap = isGrand && res.grand[0] ? prizeOf(before, res.grand[0]) : null;
+  const fx = useAdded(list);
   return (
     <div className="pres-center wide">
+      {/* 이름을 넣는 순간: 4·5등은 색종이 폭죽, 1등은 번쩍임 + 폭죽 세 번 + 계속 내리는 색종이 */}
+      {fx.n > 0 && (
+        <FxLayer key={fx.n}>
+          {isGrand
+            ? <><Flash y={48} /><Burst n={70} size={1.3} y={46} /><Burst at={0.25} x={20} y={52} n={34} /><Burst at={0.4} x={80} y={52} n={34} /></>
+            : <Burst n={34} y={52} size={0.95} />}
+        </FxLayer>
+      )}
+      {isGrand && list.length > 0 && <FxLayer><Rain n={54} loop /></FxLayer>}
       <p className="pres-kicker">{prize.prize} · {prize.count}명</p>
       <h1 className="pres-title">{prize.label}</h1>
       {res.seed == null ? <p className="pres-sub">아직 시상 전이에요. "시상·추첨" 장면에서 숫자를 먼저 정해 주세요.</p> : (
@@ -800,7 +1181,7 @@ function PaperSlide({ r, prize, nameOf }) {
           <p className="pres-sub">
             {isGrand ? "통에서 이름 종이 한 장! 이미 다른 상을 받은 사람이 뽑혀도 1등이에요(그 자리는 다시 채워요)." : "통에서 이름 종이를 뽑아요. 이미 상을 받은 사람이 나오면 다시 뽑아요."}
           </p>
-          {list.length > 0 && <WinnerRow r={r} prize={prize} pids={list} nameOf={nameOf} removable={canEdit} />}
+          {list.length > 0 && <WinnerRow r={r} prize={prize} pids={list} nameOf={nameOf} removable={canEdit} fresh={fx.pids} spot={isGrand} />}
           {overlap && <p className="pres-sub pop">{nameOf(res.grand[0])}님은 {rankWord(overlap)} 수상자였어요 → 1등만 받고, {rankWord(overlap)} 한 자리는 다음 장면에서 다시 채워요</p>}
           {canEdit && <PaperForm r={r} prize={prize} res={res} left={res.open[prize.key]} />}
         </>
@@ -851,42 +1232,59 @@ function RefillSlide({ r, nameOf }) {
   );
 }
 
-// 6등 사이트 추첨: 현장 숫자와 응모권 표로, 1~5등을 받은 사람을 빼고 뽑는다. 뽑으면 각자 휴대폰 결과 탭에서 확인한다.
+// 6등 사이트 추첨: 추첨 숫자(사이트가 고른 무작위 숫자)와 응모권 표로, 1~5등을 받은 사람을 빼고 뽑는다. 뽑으면 각자 휴대폰 결과 탭에서 확인한다.
 // 이름이 잠깐 돌아가는 것은 연출이고, 당첨자는 버튼을 누르는 순간 정해져 저장된다.
 function OnlineSlide({ r, prize, nameOf }) {
   const res = resolvePrizes(prizeInput(r));
   const drawn = res.t6;
   const openLeft = res.open[PRIZES.grand.key] + PAPER_TIERS.reduce((n, t) => n + res.open[t.key], 0);
   const [force, setForce] = useState(false);
-  const why = res.seed == null ? "현장 숫자를 먼저 정해 주세요(\"시상·추첨\" 장면)." : "아직 입력하지 않은 1~5등 자리가 있어요. 앞 장면에서 입력하거나, 아래 \"빈 자리를 비워 둔 채 뽑기\"를 눌러 주세요.";
-  const [spinning, setSpinning] = useState(!drawn); // 이미 뽑혀 있던 화면(다시 들어온 경우)은 바로 보인다
+  const why = res.seed == null ? "\"시상을 시작합니다!\" 장면에서 시상 시작을 먼저 눌러 주세요." : "아직 입력하지 않은 1~5등 자리가 있어요. 앞 장면에서 입력하거나, 아래 \"빈 자리를 비워 둔 채 뽑기\"를 눌러 주세요.";
+  // 한 명씩 공개: 이 장면에서 방금 뽑았을 때만(live). 이미 뽑혀 있던 화면(다시 들어온 경우)은 바로 모두 보인다
+  const total = drawn ? drawn.length : 0;
+  const [live] = useState(!drawn);
+  const [n, setN] = useState(total); // 지금까지 공개한 수
   const [flash, setFlash] = useState("");
-  const pool = useMemo(() => Object.entries(r.tickets || {}).filter(([pid, n]) => n > 0 && !res.taken.has(pid)).map(([pid]) => pid), [r.tickets, r.draws]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pool = useMemo(() => Object.entries(r.tickets || {}).filter(([pid, k]) => k > 0 && !res.taken.has(pid)).map(([pid]) => pid), [r.tickets, r.draws]); // eslint-disable-line react-hooks/exhaustive-deps
   const isDrawn = Boolean(drawn);
+  const revealing = isDrawn && live && n < total;
   useEffect(() => {
-    if (!isDrawn || !spinning) return undefined;
-    if (pool.length === 0) { setSpinning(false); return undefined; }
-    const t = setInterval(() => setFlash(pool[Math.floor(Math.random() * pool.length)]), 80);
-    const stop = setTimeout(() => setSpinning(false), SPIN_MS);
+    if (!revealing) return undefined;
+    const names = [...new Set([...pool, ...drawn.slice(n)])]; // 돌아가는 이름: 아직 공개 안 된 사람들
+    const t = setInterval(() => setFlash(names[Math.floor(Math.random() * names.length)]), 90);
+    const stop = setTimeout(() => setN((x) => x + 1), T6_GAP_MS);
     return () => { clearInterval(t); clearTimeout(stop); };
-  }, [isDrawn, spinning]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [revealing, n]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 휴대폰 결과 탭도 같은 만큼만 보이게(public/stage.t6n — lib/reveal.js onlineShown)
+  // 다시 들어온 화면(모두 보임)도 남긴다: 한 명씩 공개하다 장면을 떠났다 돌아와도 휴대폰이 중간에 멈춰 있지 않게
+  useEffect(() => {
+    if (!isDrawn) return;
+    setDoc(stageRef(), { t6n: Math.min(n, total) }, { merge: true }).catch(() => {});
+  }, [isDrawn, n, total]);
+  const shownN = isDrawn ? Math.min(n, total) : 0;
+  const fx = useAdded(drawn ? drawn.slice(0, shownN) : []);
   return (
     <div className="pres-center wide">
+      {/* 한 명 나올 때마다 작은 폭죽, 다 나오면 색종이가 내린다(다시 들어온 장면에서는 없음) */}
+      {live && fx.n > 0 && <FxLayer key={fx.n}><Burst n={22} y={30} size={0.8} /></FxLayer>}
+      {live && isDrawn && total > 0 && shownN === total && <FxLayer><Rain n={60} times={2} /></FxLayer>}
       <p className="pres-kicker">{prize.prize} · {prize.count}명</p>
-      <h1 className="pres-title">{prize.label}</h1>
+      <h1 className={isDrawn ? "pres-h2" : "pres-title"}>{prize.label}</h1>
       {!drawn && (
         <>
-          <p className="pres-sub">1~5등을 받은 사람을 빼고, 현장 숫자{res.seed ? ` ${res.seed}` : ""}와 응모권 표로 사이트가 뽑아요. 결과는 각자 휴대폰 결과 탭에서 확인!</p>
+          <p className="pres-sub">1~5등을 받은 사람을 빼고 사이트가 무작위로 뽑아요(응모권이 많을수록 잘 뽑혀요). 한 명씩 공개합니다!</p>
           <OnlineForm ready={res.seed != null && (openLeft === 0 || force)} why={why} />
           {res.seed != null && openLeft > 0 && !force && <button className="text-btn" onClick={() => setForce(true)}>1~5등 빈 자리 {openLeft}곳을 비워 둔 채 뽑기</button>}
         </>
       )}
-      {drawn && spinning && <p className="pres-spin">{flash ? nameOf(flash) : "…"}</p>}
-      {drawn && !spinning && (
+      {drawn && (
         <>
-          <WinnerRow r={r} prize={prize} pids={drawn} nameOf={nameOf} />
-          {drawn.length === 0 && <p className="pres-sub">당첨자 없음 (응모권이 있는 사람이 앞에서 모두 받았어요)</p>}
-          <p className="pres-sub">휴대폰 결과 탭에서 내 이름을 확인하세요</p>
+          {revealing
+            ? <p className="pres-spin sm"><span className="pres-count">{shownN + 1} / {total}</span> {flash ? nameOf(flash) : "…"}</p>
+            : total > 0 && <p className="pres-sub gold">휴대폰 결과 탭에서 내 이름을 확인하세요</p>}
+          {total > 0 && <WinnerRow r={r} prize={prize} pids={drawn.slice(0, shownN)} nameOf={nameOf} slots={total - shownN} fresh={live ? fx.pids : []} />}
+          {total === 0 && <p className="pres-sub">당첨자 없음 (응모권이 있는 사람이 앞에서 모두 받았어요)</p>}
+          {revealing && <button type="button" className="text-btn pres-manual" onClick={() => setN(total)}>남은 {total - shownN}명 한꺼번에 보기</button>}
         </>
       )}
     </div>

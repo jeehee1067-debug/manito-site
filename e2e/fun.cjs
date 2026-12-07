@@ -362,6 +362,7 @@ const step = (s) => console.log("▶", s);
     await ai.getByLabel('1번째 "책상에 귤 두 개 두기" — 수호천사에게 받은 게 맞아요').check();
     await send.click();
     await mp.getByText('1번: 책상에 귤 두 개 두기 — 확인됨 · 대상의 답장: "포스트잇 응원 덕분에 오후가 상큼했어요. 고마워요!"').waitFor();
+    for (let k = 0; k < 40 && (await ai.locator("textarea").count()) > 0; k++) await r.waitForTimeout(150); // 수호천사 화면이 먼저 바뀔 수 있다
     assert.equal(await ai.locator("textarea").count(), 0, "모두 표시하면 답장 칸이 없다");
     assert.doesNotMatch(await todoOf(r), /수호천사가 보낸 것 받았는지 표시하기/, "모두 표시한 뒤에는 할 일에서 빠진다");
     await mp.getByText("수호천사 미션 2번을 모두 했어요. 고마워요!").waitFor();
@@ -411,21 +412,34 @@ const step = (s) => console.log("▶", s);
   await H.panel(admin, "발표 화면").getByRole("button", { name: "발표 화면 열기" }).click();
   const pres = admin.locator(".presenter");
   await pres.waitFor();
-  const stats = (await pres.locator(".pres-stats").innerText()).replace(/\s+/g, " ");
-  assert.match(stats, /2번의 공감/); assert.match(stats, /3번의 "마니또에게 한마디"/);
-  console.log("  첫 장면 숫자:", stats);
   const next = async () => { await pres.getByRole("button", { name: "다음 ▶" }).click(); await admin.waitForTimeout(120); };
+  // 오늘의 식순 → 카드 쓰기 → 식순 1. 결산 영상(집계 숫자). 화면마다 넘겨 숫자를 확인한다
+  await pres.locator(".pres-title", { hasText: "오늘의 식순" }).waitFor();
+  await next(); await next();
+  await pres.locator(".recap[data-frame='open']").waitFor();
+  {
+    const navs = pres.locator(".recap-nav button");
+    const frames = [];
+    for (let j = 0; j < (await navs.count()); j++) {
+      await navs.nth(j).click();
+      await admin.waitForTimeout(1800); // 숫자가 다 올라갈 때까지
+      frames.push((await pres.locator(".recap-frame").innerText()).replace(/\s+/g, " "));
+    }
+    const stats = frames.join(" / ");
+    assert.match(stats, /공감 ♥ 2/); assert.match(stats, /대상이 보낸 "마니또에게 한마디" 3번/);
+    console.log("  결산 영상 숫자:", stats);
+  }
   let sawPair = false, sawDetective = false, sawAngel = false;
   for (let k = 0; k < 40; k++) {
     await next();
-    if (await pres.locator(".pres-title", { hasText: "먼저 숫자 하나!" }).count()) break; // 추첨 장면: 추첨해야 다음으로 넘어간다
+    if (await pres.locator(".pres-title", { hasText: "시상을 시작합니다!" }).count()) break; // 추첨 장면: 추첨해야 다음으로 넘어간다
     const kicker = await pres.locator(".pres-kicker").first().innerText().catch(() => "");
     if (kicker === `${R}님의 마니또는`) {
       await pres.getByText("정답! 1주차부터 알고 있었어요").waitFor();
-      await pres.locator(".pres-story", { hasText: "1주차 [보통]" }).waitFor();
+      await pres.locator(".pres-story", { hasText: "1주차 · 보통" }).waitFor();
       sawPair = true;
     }
-    if (await pres.getByText("명탐정").count()) {
+    if (await pres.locator(".pres-h2", { hasText: /^명탐정$/ }).count()) { // 식순 3 제목·왼쪽 위 식순 표시에도 "명탐정"이 들어 있어 장면 제목으로 찾는다
       await pres.getByText("가장 먼저 알아챈 사람").waitFor();
       await pres.locator(".pres-person", { hasText: R }).waitFor();
       await pres.getByText("가장 먼저 알아챈 사람 · 1주차 추측부터 끝까지 맞혔어요").waitFor();
@@ -446,10 +460,11 @@ const step = (s) => console.log("▶", s);
   // 시상: 숫자를 정하면 2등(응모권 최다 3명)과 3등(2등 수상자를 뺀 공감 1위 후기)이 정해진다(운영자가 고르지 않는다).
   // 4명뿐이라 공감 1위(R)가 2등 수상자일 수 있다. 그때는 3등 수상자가 없다(상이 겹치지 않는다).
   const S = await import("../src/lib/scoring.js");
+  await pres.getByRole("button", { name: "추첨 숫자를 직접 정하기" }).click(); // 검증은 정해 둔 숫자로
   await pres.locator(".seed-input").fill("7");
   await pres.getByRole("button", { name: "숫자 정하기" }).click();
   await pres.getByRole("button", { name: "숫자 7로 확정" }).click();
-  await pres.getByText("현장에서 정한 숫자 7 · 다음 장면부터 시상합니다").waitFor({ timeout: 8000 });
+  await pres.getByText("추첨 숫자 7 · 다음 장면부터 시상합니다").waitFor({ timeout: 8000 });
   const inp = await H.prizeInput();
   const before = S.resolvePrizes({ ...inp, withGrand: false });
   const pidOfName = Object.fromEntries((await Promise.all(Object.keys(inp.tickets).map(async (pid) => [(await H.readDoc(`roster/${pid}`)).name, pid]))));
@@ -469,7 +484,7 @@ const step = (s) => console.log("▶", s);
     assert.match(line, /\+ 수호천사 2/, line);
     console.log(`  발표 화면 '숨은 수호천사: ${ANGEL}'(대상 ${X}은 안 보임), ${ANGEL}의 응모권: ${line}`);
   }
-  console.log(`  발표 화면: ${R}의 짝 장면에 "정답! 1주차부터 알고 있었어요"와 가나의 미션(1주차 [보통] …), 명탐정 "가장 먼저 알아챈 사람: ${R}", 3등 베스트 후기상 = ${rIsBest ? `수상자 없음(공감 1위 ${R}님이 2등 수상자)` : `공감 1위 후기(♥ 2, ${R}님)`}`);
+  console.log(`  발표 화면: ${R}의 짝 장면에 "정답! 1주차부터 알고 있었어요"와 가나의 미션(1주차 · 보통 …), 명탐정 "가장 먼저 알아챈 사람: ${R}", 3등 베스트 후기상 = ${rIsBest ? `수상자 없음(공감 1위 ${R}님이 2등 수상자)` : `공감 1위 후기(♥ 2, ${R}님)`}`);
   // 참여자 결과 탭에도 같은 장면까지 열린다
   {
     const r = u[R];

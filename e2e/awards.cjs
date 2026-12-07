@@ -72,7 +72,8 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   const title = (t) => pres.locator(".pres-title", { hasText: t });
   for (let k = 0; k < 6 && !(await pres.getByRole("button", { name: /남은 짝 건너뛰/ }).count()); k++) await next();
   await pres.getByRole("button", { name: /남은 짝 건너뛰/ }).click();
-  await pres.locator(".pres-h2", { hasText: "명탐정" }).waitFor();
+  await title("명탐정 · 수호천사 · 칭호").waitFor(); // 건너뛰면 식순 3 제목으로
+  await next(); await pres.locator(".pres-h2", { hasText: "명탐정" }).waitFor();
 
   step("송년회 칭호: 받은 사람이 있는 칭호만 한 장면씩(황금손은 없어서 건너뜀) → 황금 카드 커피 쿠폰 → 시상");
   const onStage = async () => (await pres.locator(".pres-person b").allInnerTexts()).map((t) => t.trim()).sort();
@@ -118,12 +119,13 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   console.log("  사람05의 결과 탭 '그 밖의 기록':", recText);
   await rec.screenshot({ path: `${SHOTS}/awards-phone-records.png` });
 
-  for (let k = 0; k < 3 && !(await title("먼저 숫자 하나!").count()); k++) await next();
-  await title("먼저 숫자 하나!").waitFor();
+  for (let k = 0; k < 5 && !(await title("시상을 시작합니다!").count()); k++) await next(); // 커피 쿠폰 → 식순 4(저녁 식사) → 식순 5(시상·추첨) → 숫자
+  await title("시상을 시작합니다!").waitFor();
+  await pres.getByRole("button", { name: "추첨 숫자를 직접 정하기" }).click(); // 검증은 정해 둔 숫자로
   await pres.locator(".seed-input").fill("2026");
   await pres.getByRole("button", { name: "숫자 정하기" }).click();
   await pres.getByRole("button", { name: "숫자 2026로 확정" }).click();
-  await pres.getByText("현장에서 정한 숫자 2026 · 다음 장면부터 시상합니다").waitFor();
+  await pres.getByText("추첨 숫자 2026 · 다음 장면부터 시상합니다").waitFor();
 
   step("2등(응모권 최다 3명, 한 명씩) → 3등(공감 1위 사람02는 2등 수상자라 다음 순위 사람10)");
   for (const k of [3, 2, 1]) { await next(); await pres.getByText("2등 베스트 마니또 · 각 10만원").waitFor(); await title(nm(k)).waitFor(); }
@@ -189,6 +191,7 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   await pres.getByRole("button", { name: "6등 추첨하기" }).click();
   await pres.getByText("뽑은 뒤에는 1~6등을 모두 바꿀 수 없어요").waitFor();
   await pres.getByRole("button", { name: "6등 추첨 확정" }).click();
+  await H.finishOnline(pres, admin);
   await pres.getByText("휴대폰 결과 탭에서 내 이름을 확인하세요").waitFor({ timeout: 10000 });
   const want6 = [5, 6, 7, 8, 9, 11, 23].map(nm);
   assert.deepEqual(await shown(), want6);
@@ -207,7 +210,7 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   assert.deepEqual(await rowNames("1등 대추첨"), [nm(1)]);
   assert.equal(await pp.locator(".winner").count(), 1 + 3 + 1 + 4 + 7 + 7, "한 사람이 한 번씩만 나온다");
   await pp.getByRole("button", { name: "6등 추첨 검증" }).click();
-  await pp.getByText("6등 응모권 추첨: 현장 숫자와 응모권 표로 다시 계산한 결과와 같아요").waitFor();
+  await pp.getByText("6등 응모권 추첨: 추첨 숫자와 응모권 수로 다시 계산한 결과와 같아요").waitFor();
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "휴대폰 폭에서 가로 스크롤 없음");
 
   step("6등을 뽑은 뒤에는 고칠 수 없다: 입력 칸·지우기 버튼이 없고, 운영자 권한의 직접 요청도 거부된다");

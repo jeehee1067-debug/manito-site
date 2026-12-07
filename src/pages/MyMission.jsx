@@ -419,7 +419,7 @@ function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, note
             <>
               <p className="small">
                 {isPraise
-                  ? <>3주차에는 모두 <b>올해의 칭찬 한 줄</b>을 보내요(익명, 송년회 칭찬 벽에 나와요). 원하면 보통·도전 카드 미션을 하나 더 해서 응모권을 더 받을 수 있어요. </>
+                  ? <>3주차에는 모두 <b>올해의 칭찬 한 줄</b>을 보내요(익명, 송년회 큰 화면에 모아서 보여 드려요). 원하면 보통·도전 카드 미션을 하나 더 해서 응모권을 더 받을 수 있어요. </>
                   : <>먼저 난이도를 골라 주세요. </>}
                 고르면 그 난이도의 카드 {DEAL_COUNT}장이 나오고, 그중 하나를 고르면 돼요.
                 내 <Target />이 인증하면서 받은 것이 카드와 같다고 확인하면 보통은 응모권 {TICKET_RULES.cardBonus.normal}장, 도전은 {TICKET_RULES.cardBonus.hard}장을 더 받아요.
