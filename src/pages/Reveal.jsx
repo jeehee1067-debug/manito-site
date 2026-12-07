@@ -5,7 +5,7 @@ import { useApp, Loading } from "../App.jsx";
 import { LEVEL_LABEL, PHASE } from "../lib/constants.js";
 import { GOLD_DRAW, PRIZES, TICKET_RULES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS, PRIZE_ORDER, drawOnline, resolvePrizes, verifyOnline } from "../lib/scoring.js";
-import { buildSlides, revealedUpTo } from "../lib/reveal.js";
+import { angelIntro, buildSlides, revealedUpTo } from "../lib/reveal.js";
 import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
 
@@ -251,7 +251,7 @@ export default function Reveal() {
       <li key="quick"><strong>가장 먼저 알아챈 사람</strong> {quickest.pids.map(nameOf).join(", ")} <span className="small">({quickest.week}주차부터 계속 맞힘)</span></li>
     ),
     shown.has("angels") && (r.angels || []).length > 0 && (
-      <li key="angels"><strong>숨은 수호천사</strong> {r.angels.map((a) => `${nameOf(a.angelPid)} → ${nameOf(a.receiverPid)}`).join(", ")}</li>
+      <li key="angels"><strong>숨은 수호천사</strong> {r.angels.map((a) => nameOf(a.angelPid)).join(", ")}</li>
     ),
     ...shownTitles(r).filter((t) => shown.has(`title_${t.key}`)).map((t) => (
       <li key={`title_${t.key}`}>
@@ -640,28 +640,13 @@ function Slide({ r, slide, nameOf, pairCount }) {
       );
     }
     case "angels":
+      // 수호천사만 소개한다(대상 이름·미션 수·지원 순번은 보이지 않는다 — 사용자가 정함, 12/7)
       return (
-        <div className="pres-center wide">
-          <p className="pres-kicker">마니또가 바빴던 사람들을 몰래 챙긴</p>
+        <div className={r.angels.length > 6 ? "pres-center wide" : "pres-center"}>
+          <p className="pres-kicker">마니또가 바빴던 분을 몰래 챙겨 준</p>
           <h2 className="pres-h2">숨은 수호천사</h2>
-          {r.angels.length <= 8 ? (
-            <div className="pres-row">
-              {r.angels.map((a) => (
-                <span key={a.receiverPid} className="pres-person pop">
-                  <Avatar pid={a.angelPid} size={r.angels.length <= 4 ? 100 : 72} />
-                  <b>{nameOf(a.angelPid)}</b>
-                  <span className="small">→ {nameOf(a.receiverPid)}님에게 미션 {a.done}건{a.order ? ` · ${a.order}번째로 지원` : ""}</span>
-                </span>
-              ))}
-            </div>
-          ) : (
-            // 수호천사가 많으면 캐릭터 없이 한 줄씩(한 장에 다 들어가게)
-            <ul className="pres-list pop">
-              {r.angels.map((a) => (
-                <li key={a.receiverPid}><b>{nameOf(a.angelPid)}</b> → {nameOf(a.receiverPid)}님 · 미션 {a.done}건{a.order ? ` · 지원 ${a.order}번째` : ""}</li>
-              ))}
-            </ul>
-          )}
+          <p className="pres-sub">{angelIntro(r.angels.length, s.angelVolunteers)}</p>
+          <Crowd pids={r.angels.map((a) => a.angelPid)} nameOf={nameOf} className="pop delay" />
         </div>
       );
     case "bestReview": {

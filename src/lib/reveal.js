@@ -4,6 +4,14 @@ import { PRIZES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS } from "./scoring.js";
 import { goldWinnerWeeks, shownTitles } from "./titles.js";
 
+// 송년회 "숨은 수호천사" 장면의 소개 글. 수호천사만 소개하고 대상은 밝히지 않는다(사용자가 정함, 12/7: "그냥 수호천사였다고만 소개").
+// n = 소개할 수호천사 수(확인된 미션이 있는 연결), volunteers = 집계 때 지원 중이던 사람 수(results/public.stats.angelVolunteers, 없으면 모름)
+export function angelIntro(n, volunteers = null) {
+  if (n > 1) return "수호천사 지원자 중 먼저 지원해 주신 분들이 마니또가 바빴던 분들을 몰래 챙겨 주셨어요.";
+  if (volunteers > 1) return "수호천사 지원자는 많았지만, 다들 열심히 참여해 주신 덕분에 아주 빠르게 지원해 주신 한 분에게만 기회가 있었어요.";
+  return "아주 빠르게 지원해 주신 분이 마니또가 바빴던 분을 몰래 챙겨 주셨어요.";
+}
+
 /**
  * 원형 배정을 따라 짝을 잇는다: A의 마니또는 B → 그럼 B의 마니또는? → … (공개한 마니또가 다음 차례의 주인공이 된다)
  * 근무지별로 원이 여러 개면 다음 원으로 넘어간다. 시작은 이름순으로 처음인 받는 사람(모두 같은 순서를 얻게).

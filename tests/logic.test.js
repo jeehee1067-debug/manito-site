@@ -2272,3 +2272,13 @@ test("보안 규칙의 쪽지 글자 수(deliveries·angelGifts message)가 NOTE
   limits.forEach((n) => assert.equal(n, NOTE_MAX));
   assert.equal(NOTE_MAX, 2000);
 });
+
+// 송년회 "숨은 수호천사" 장면 소개 글(사용자가 정함, 12/7: 수호천사만 소개, 대상은 밝히지 않음)
+import { angelIntro } from "../src/lib/reveal.js";
+test("수호천사 장면: 한 명이고 지원자가 많았으면 '아주 빠르게 지원해 주신 한 분', 대상 이야기는 없다", () => {
+  assert.equal(angelIntro(1, 24), "수호천사 지원자는 많았지만, 다들 열심히 참여해 주신 덕분에 아주 빠르게 지원해 주신 한 분에게만 기회가 있었어요.");
+  // 지원자 수를 모르거나 한 명뿐이면 "많았지만"이라고 하지 않는다(사실과 다르게 말하지 않게)
+  assert.doesNotMatch(angelIntro(1, null), /많았지만/);
+  assert.doesNotMatch(angelIntro(1, 1), /많았지만/);
+  assert.match(angelIntro(3, 24), /분들/);
+});

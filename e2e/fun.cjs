@@ -432,7 +432,13 @@ const step = (s) => console.log("▶", s);
       sawDetective = true;
     }
     if (await pres.getByText("숨은 수호천사").count()) {
-      await pres.locator(".pres-person", { hasText: ANGEL }).getByText(`→ ${X}님에게 미션 2건`).waitFor();
+      // 수호천사만 소개한다(대상 이름·미션 수·지원 순번 없음 — 사용자가 정함, 12/7). 지원자가 둘 이상이라 "지원자는 많았지만" 글
+      await pres.getByText("수호천사 지원자는 많았지만, 다들 열심히 참여해 주신 덕분에 아주 빠르게 지원해 주신 한 분에게만 기회가 있었어요.").waitFor();
+      await pres.locator(".pres-person", { hasText: ANGEL }).waitFor();
+      const scene = await pres.locator(".pres-stage").innerText();
+      assert.ok(!scene.includes(X) && !/미션 \d건|번째로 지원/.test(scene), `수호천사 장면에 대상·미션 수·순번이 없어야 함: ${scene}`);
+      await admin.waitForTimeout(2100); // 수호천사가 나타나는 연출(1.4초 뒤 0.5초 동안)이 끝난 뒤 찍는다
+      await pres.screenshot({ path: path.join(__dirname, "shots", "fun", "angel-scene.png") });
       sawAngel = true;
     }
   }
@@ -461,7 +467,7 @@ const step = (s) => console.log("▶", s);
     await lineEl.waitFor();
     const line = (await lineEl.innerText()).replace(/\s+/g, " ");
     assert.match(line, /\+ 수호천사 2/, line);
-    console.log(`  발표 화면 '숨은 수호천사: ${ANGEL} → ${X}', ${ANGEL}의 응모권: ${line}`);
+    console.log(`  발표 화면 '숨은 수호천사: ${ANGEL}'(대상 ${X}은 안 보임), ${ANGEL}의 응모권: ${line}`);
   }
   console.log(`  발표 화면: ${R}의 짝 장면에 "정답! 1주차부터 알고 있었어요"와 가나의 미션(1주차 [보통] …), 명탐정 "가장 먼저 알아챈 사람: ${R}", 3등 베스트 후기상 = ${rIsBest ? `수상자 없음(공감 1위 ${R}님이 2등 수상자)` : `공감 1위 후기(♥ 2, ${R}님)`}`);
   // 참여자 결과 탭에도 같은 장면까지 열린다

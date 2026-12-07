@@ -2669,6 +2669,7 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     reviewRank = rankReviews(likeRows, new Set(people.filter((p) => p.disqualified || !p.joined || p.dropout).map((p) => p.pid)));
     tieBreak = missionLikes(likeRows);
   }
+  const volunteerQueue = angelQueue(angelVolunteers, people); // 수호천사 지원 중인 사람(지원 순서)
   const stats = {
     people: people.filter((p) => p.joined && !p.dropout).length,
     missions: Object.values(tickets).reduce((s, t) => s + (t.mission || 0), 0),
@@ -2679,11 +2680,13 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     angelMissions: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.counted).length,
     correct: Object.entries(finalGuess).filter(([r, g]) => assignMap[g] === r).length,
     guessed: Object.keys(finalGuess).length,
+    angelVolunteers: volunteerQueue.length, // "숨은 수호천사" 소개 글("지원자는 많았지만")에만 쓴다(화면에 숫자는 안 보인다)
   };
-  // 송년회 "숨은 수호천사" 장면: 확인된 미션이 1건 이상인 연결. order = 몇 번째로 지원했는지(먼저 지원한 순서대로 연결했음을 보이려고)
-  const volunteerOrder = Object.fromEntries(angelQueue(angelVolunteers, people).map((v) => [v.pid, v.order]));
+  // 송년회 "숨은 수호천사" 장면: 확인된 미션이 1건 이상인 연결의 수호천사만. 대상은 저장하지 않는다(장면은 수호천사만 소개 — 사용자가 정함, 12/7.
+  // 결과 문서는 공개 단계에 참여자 누구나 읽는다). order = 몇 번째로 지원했는지(기록용, 화면에는 안 보인다)
+  const volunteerOrder = Object.fromEntries(volunteerQueue.map((v) => [v.pid, v.order]));
   const angelList = Object.entries(angels).map(([receiverPid, a]) => ({
-    angelPid: a.angelPid, receiverPid, done: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.receiverPid === receiverPid && g.counted).length,
+    angelPid: a.angelPid, done: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.receiverPid === receiverPid && g.counted).length,
     ...(volunteerOrder[a.angelPid] ? { order: volunteerOrder[a.angelPid] } : {}),
   })).filter((x) => x.done > 0);
   // 송년회 칭호 4개(응모권과 무관, titles.js)와 황금 카드 커피 쿠폰 당첨자(운영 화면 "황금 카드 추첨"의 기록 meta/goldDraw에서 옮김).
