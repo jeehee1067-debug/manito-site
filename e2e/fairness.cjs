@@ -204,7 +204,7 @@ const val = (v) => v.stringValue ?? (v.integerValue !== undefined ? Number(v.int
   const pres = admin.locator(".presenter");
   await pres.waitFor();
   // "발표 없이 모두 공개"를 눌러 둔 상태라 마지막 장면에서 열린다: 숫자 정하는 장면까지 되돌아간다
-  for (let k = 0; k < 20 && !(await pres.locator(".pres-title", { hasText: "먼저 숫자 하나!" }).count()); k++) await pres.getByRole("button", { name: "◀ 이전" }).click();
+  for (let k = 0; k < 20 && !(await pres.locator(".pres-title", { hasText: "시상을 시작합니다!" }).count()); k++) await pres.getByRole("button", { name: "◀ 이전" }).click();
   const nameByPid = Object.fromEntries(ALL.map((n) => [pidOf[n], n]));
   let zeroChecked = false;
   const { after: fin, t6 } = await H.runAwards(admin, {
@@ -222,7 +222,7 @@ const val = (v) => v.stringValue ?? (v.integerValue !== undefined ? Number(v.int
   await pres.getByRole("button", { name: "다음 ▶" }).click();
   await pres.getByRole("button", { name: "닫기" }).click();
   const prize = panel(admin, "추첨·시상");
-  await prize.getByText("현장에서 정한 숫자: 11").waitFor();
+  await prize.getByText("사이트 추첨 숫자: 11").waitFor();
   const winners = (await prize.locator(".winner").allInnerTexts()).map((t) => t.trim().split("\n")[0].trim());
   assert.ok(winners.length > 0, "수상자가 있어야 한다");
   assert.equal(new Set(winners).size, winners.length, "한 사람은 하나만");
@@ -232,7 +232,7 @@ const val = (v) => v.stringValue ?? (v.integerValue !== undefined ? Number(v.int
   assert.equal(fin.grand.length, 1);
   assert.ok(![...fin.grand, ...fin.best, ...fin.t4, ...fin.t5, ...t6].some((pid) => pid === pidOf["자차"] || pid === pidOf["사아"]), "불참자는 어느 상에도 없다");
   await prize.getByRole("button", { name: "6등 추첨 검증" }).click();
-  await prize.getByText("현장 숫자와 응모권 표로 다시 계산한 결과와 같아요").waitFor();
+  await prize.getByText("추첨 숫자와 응모권 수로 다시 계산한 결과와 같아요").waitFor();
   console.log("  수상자(자차·사아 없음, 중복 없음, 6등 추첨 검증 통과):", winners.join(", "), zeroChecked ? "/ 0장인 사람은 종이 추첨 후보에 없음" : "");
   await browser.close();
   console.log("\n콘솔 오류", errors.length, "건"); errors.slice(0, 8).forEach((e) => console.log("  ", e));

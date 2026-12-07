@@ -23,6 +23,7 @@ import AngelPopup from "./pages/AngelPopup.jsx";
 import HandoverPopup from "./pages/HandoverPopup.jsx";
 import ClueFixPopup from "./pages/ClueFixPopup.jsx";
 import ClueFixAnnounce from "./pages/ClueFixAnnounce.jsx";
+import StageBar from "./pages/StageBar.jsx";
 import { Garland, XmasFooter } from "./xmas.jsx";
 import { Icon, TAB_ICON } from "./icons.jsx";
 import { Giver, Panel } from "./ui.jsx";
@@ -579,6 +580,10 @@ function Session({ user, logout }) {
           )}
         </header>
         {config.notice && (ctx.myPid || ctx.isAdmin) && <p className="notice-banner" role="status"><b>공지</b>{config.notice}</p>}
+        {/* 송년회 진행 표시와 "내 차례" 알림(공개 단계, 발표 화면이 쓰는 public/stage 1건) */}
+        {phase === PHASE.REVEAL && (ctx.myPid || ctx.isAdmin) && (
+          <StageBar myPid={ctx.myPid} uid={user.uid} current={current} go={setTab} nameOf={ctx.nameOf} hasResults={tabs.some(([k]) => k === "reveal")} />
+        )}
         {ctx.myPid && <GoldPopup myPid={ctx.myPid} uid={user.uid} />}
         {ctx.myPid && <AngelPopup myPid={ctx.myPid} uid={user.uid} phase={config.phase} go={setTab} />}
         {ctx.myPid && <HandoverPopup myPid={ctx.myPid} uid={user.uid} phase={config.phase} go={setTab} />}

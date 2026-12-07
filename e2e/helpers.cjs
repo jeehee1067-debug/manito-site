@@ -11,9 +11,28 @@ async function reset() {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${P}/databases/(default)/documents`, { method: "DELETE" });
   await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${P}/accounts`, { method: "DELETE" });
 }
+// 6등은 큰 화면에서 약 3초에 한 명씩 공개된다. 검증에서는 "남은 N명 한꺼번에 보기"로 넘긴다(한 명씩 나오는 것은 stage.cjs가 확인).
+async function finishOnline(pres, page) {
+  const done = pres.getByText(/당첨자 없음|휴대폰 결과 탭에서 내 이름을 확인하세요/).first();
+  const skip = pres.getByRole("button", { name: /한꺼번에 보기/ });
+  for (let k = 0; k < 80; k++) {
+    if (await done.count()) return;
+    if (await skip.count()) await skip.click().catch(() => {});
+    await page.waitForTimeout(150);
+  }
+  throw new Error("6등 추첨 공개가 끝나지 않았어요");
+}
 function maker(browser, errors, dialogs = []) {
   return async (label, viewport = { width: 420, height: 900 }, extra = {}) => { // extra: 브라우저 창 설정(사진을 2배로 찍을 때 deviceScaleFactor 등)
     const ctx = await browser.newContext({ viewport, ...extra });
+    // 글꼴(jsDelivr)이 막힌 곳에서 사진을 실제 화면처럼 찍으려면 E2E_FONT_DIR=폴더(그 안에 npm 패키지 galmuri/·pretendard/를 풀어 둠)
+    if (process.env.E2E_FONT_DIR) {
+      await ctx.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/(galmuri|pretendard)@[^/]+\/(.+)$/, (route) => {
+        const [, pkg, rest] = route.request().url().match(/npm\/(galmuri|pretendard)@[^/]+\/([^?#]+)/);
+        const file = require("node:path").join(process.env.E2E_FONT_DIR, pkg, rest);
+        return require("node:fs").existsSync(file) ? route.fulfill({ path: file }) : route.fulfill({ status: 404, body: "" });
+      });
+    }
     await ctx.addInitScript(() => { try { localStorage.setItem("manito:adminFull", "1"); if (!localStorage.getItem("manito:announceSeen")) localStorage.setItem("manito:announceSeen", '["*"]'); } catch {} }); // 검증용: 미션 단계에서 새로 연 운영 화면도 바로 다 보이게(실제 기본은 "운영 자료 불러오기"를 눌러야 함)
     const page = await ctx.newPage();
     // 입력창(prompt)에 넣을 글: dialogs.answers에 넣어 두면 차례로 쓴다(없으면 기본값 그대로 확인)
@@ -87,7 +106,7 @@ async function verifyMail(email) {
 }
 
 /**
- * 발표 화면의 시상 장면을 끝까지 진행한다. 지금 장면이 "먼저 숫자 하나!"(숫자 정하기)여야 한다.
+ * 발표 화면의 시상 장면을 끝까지 진행한다. 지금 장면이 "시상을 시작합니다!"(숫자 정하기)여야 한다.
  * 숫자 정하기 → 2등·3등 장면 넘기기 → 4·5등: 아직 상이 없는 사람을 차례로 입력 → 1등 입력(pickGrand로 고르거나, 없으면 아직 상이 없는 사람·없으면 2등 1위)
  * → 겹친 자리 다시 채우기 → 6등 사이트 추첨. nameOf(pid) → 이름.
  * 반환: { S, before(1등을 뽑기 전), after(최종), t6 }
@@ -98,11 +117,12 @@ async function runAwards(admin, { seed, nameOf, pickGrand, onSlide }) {
   const next = async () => { await pres.getByRole("button", { name: "다음 ▶" }).click(); await admin.waitForTimeout(150); };
   const enter = async (name) => { await pres.locator(".name-input").fill(name); await pres.locator(".name-hits button", { hasText: name }).first().click(); await pres.locator(".pres-person b", { hasText: name }).first().waitFor(); };
   const free = (res, tickets) => Object.keys(tickets).filter((pid) => tickets[pid] > 0 && !res.taken.has(pid)).sort();
-  await pres.locator(".pres-title", { hasText: "먼저 숫자 하나!" }).waitFor();
+  await pres.locator(".pres-title", { hasText: "시상을 시작합니다!" }).waitFor();
+  await pres.getByRole("button", { name: "추첨 숫자를 직접 정하기" }).click(); // 검증은 정해 둔 숫자로(실제로는 "시상 시작"이 사이트가 고른 숫자를 쓴다)
   await pres.locator(".seed-input").fill(seed);
   await pres.getByRole("button", { name: "숫자 정하기" }).click();
   await pres.getByRole("button", { name: `숫자 ${seed}로 확정` }).click();
-  await pres.getByText(`현장에서 정한 숫자 ${seed} · 다음 장면부터 시상합니다`).waitFor({ timeout: 8000 });
+  await pres.getByText(`추첨 숫자 ${seed} · 다음 장면부터 시상합니다`).waitFor({ timeout: 8000 });
   const before = S.resolvePrizes({ ...(await prizeInput()), withGrand: false });
   // 2등(한 명씩)·3등 장면
   for (let k = 0; k < 8; k++) {
@@ -143,7 +163,7 @@ async function runAwards(admin, { seed, nameOf, pickGrand, onSlide }) {
   await next(); await pres.locator(".pres-title", { hasText: S.ONLINE_PRIZE.label }).waitFor();
   await pres.getByRole("button", { name: "6등 추첨하기" }).click();
   await pres.getByRole("button", { name: "6등 추첨 확정" }).click();
-  await pres.getByText(/당첨자 없음|휴대폰 결과 탭에서 내 이름을 확인하세요/).first().waitFor({ timeout: 10000 });
+  await finishOnline(pres, admin);
   const after = S.resolvePrizes(await prizeInput());
   return { S, before, after, t6: after.t6 || [] };
 }
@@ -153,4 +173,4 @@ async function pickCard(slot, level, nth = 0) {
   await slot.locator(`.dealt .card.level-${level}`).nth(nth).click();
   await slot.locator(".chosen").waitFor();
 }
-module.exports = { verifyMailCount, pickCard, readTarget, showSecrets, BASE, P, panel, tab, reset, maker, setupAdmin, inviteCodes, signup, fillProfile, answersFor, readDoc, prizeInput, verifyMail, runAwards };
+module.exports = { finishOnline, verifyMailCount, pickCard, readTarget, showSecrets, BASE, P, panel, tab, reset, maker, setupAdmin, inviteCodes, signup, fillProfile, answersFor, readDoc, prizeInput, verifyMail, runAwards };

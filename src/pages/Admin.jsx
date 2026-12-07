@@ -12,6 +12,7 @@ import { SLOT_STATUS_LABEL, assignmentHealth, cardPicks, clueAnswers, codeProble
 import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAssignments } from "../lib/assign.js";
 import { computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
 import { angelGiftStatus, angelQueue, angelQueueStatus, matchAngels, needyReceivers } from "../lib/angels.js";
+import { recapStats } from "../lib/recap.js";
 import { GOLD_DRAW, PRIZES, TICKET_RULES as R } from "../config/prizes.js";
 import { drawGold, goldCandidates, goldCount, goldWeekClosed, isGoldChoice } from "../lib/gold.js";
 import { secureRandom } from "../lib/random.js";
@@ -2669,6 +2670,7 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     reviewRank = rankReviews(likeRows, new Set(people.filter((p) => p.disqualified || !p.joined || p.dropout).map((p) => p.pid)));
     tieBreak = missionLikes(likeRows);
   }
+  const volunteerQueue = angelQueue(angelVolunteers, people); // 수호천사 지원 중인 사람(지원 순서)
   const stats = {
     people: people.filter((p) => p.joined && !p.dropout).length,
     missions: Object.values(tickets).reduce((s, t) => s + (t.mission || 0), 0),
@@ -2679,11 +2681,15 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     angelMissions: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.counted).length,
     correct: Object.entries(finalGuess).filter(([r, g]) => assignMap[g] === r).length,
     guessed: Object.keys(finalGuess).length,
+    angelVolunteers: volunteerQueue.length, // "숨은 수호천사" 소개 글("지원자는 많았지만")에만 쓴다(화면에 숫자는 안 보인다)
+    // 식순 1번 "3주 결산의 시간" 영상의 숫자(이름·짝·파트별 숫자 없음 — recap.js)
+    recap: recapStats({ people, missions, deliveries, toManito, midGuesses, handover }),
   };
-  // 송년회 "숨은 수호천사" 장면: 확인된 미션이 1건 이상인 연결. order = 몇 번째로 지원했는지(먼저 지원한 순서대로 연결했음을 보이려고)
-  const volunteerOrder = Object.fromEntries(angelQueue(angelVolunteers, people).map((v) => [v.pid, v.order]));
+  // 송년회 "숨은 수호천사" 장면: 확인된 미션이 1건 이상인 연결의 수호천사만. 대상은 저장하지 않는다(장면은 수호천사만 소개 — 사용자가 정함, 12/7.
+  // 결과 문서는 공개 단계에 참여자 누구나 읽는다). order = 몇 번째로 지원했는지(기록용, 화면에는 안 보인다)
+  const volunteerOrder = Object.fromEntries(volunteerQueue.map((v) => [v.pid, v.order]));
   const angelList = Object.entries(angels).map(([receiverPid, a]) => ({
-    angelPid: a.angelPid, receiverPid, done: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.receiverPid === receiverPid && g.counted).length,
+    angelPid: a.angelPid, done: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.receiverPid === receiverPid && g.counted).length,
     ...(volunteerOrder[a.angelPid] ? { order: volunteerOrder[a.angelPid] } : {}),
   })).filter((x) => x.done > 0);
   // 송년회 칭호 4개(응모권과 무관, titles.js)와 황금 카드 커피 쿠폰 당첨자(운영 화면 "황금 카드 추첨"의 기록 meta/goldDraw에서 옮김).
@@ -2738,7 +2744,7 @@ function Scoring() {
   }
   async function computeAndSave() {
     const { assignments, deliveries, people, tickets, extras } = await calcAll(roster, config.assignVer);
-    // 칭찬 벽: 받는 사람마다 1건(예전 방식으로 여러 건이 쌓였어도), 운영진이 가린 것은 빼고, 너무 길면 자른다
+    // 올해의 칭찬 한 줄(발표 화면): 받는 사람마다 1건(예전 방식으로 여러 건이 쌓였어도), 운영진이 가린 것은 빼고, 너무 길면 자른다
     const praiseBy = {};
     Object.values(deliveries)
       .filter((d) => d.kind === "praise" && !d.hidden && d.message)
@@ -2778,9 +2784,9 @@ function Scoring() {
       <Unresolved all />
       <Panel title="집계">
         <p className="small">
-          응모권, 파트 대항전 순위, {PRIZES.bestReview.label}(공감을 가장 많이 받은 후기), 칭찬 벽을 계산해요. 위 "집계 전 확인"과 수상 제외·중도 이탈 표시를 먼저 끝내고 누르세요.
+          응모권, 파트 대항전 순위, {PRIZES.bestReview.label}(공감을 가장 많이 받은 후기), 올해의 칭찬 한 줄 모음을 계산해요. 위 "집계 전 확인"과 수상 제외·중도 이탈 표시를 먼저 끝내고 누르세요.
           다시 누르면 다시 계산돼요. 집계해야 공개 단계로 넘어갈 수 있고, 공개 단계로 넘어간 뒤에는 다시 집계할 수 없어요.
-          {" "}시상은 공개 단계의 발표 화면에서 해요: 현장 숫자를 넣으면 {PRIZES.bestManito.label}(응모권 최다 {PRIZES.bestManito.count}명)와 {PRIZES.bestReview.label}이 정해지고,
+          {" "}시상은 공개 단계의 발표 화면에서 해요: "시상 시작"을 누르면(사이트가 추첨 숫자를 고름) {PRIZES.bestManito.label}(응모권 최다 {PRIZES.bestManito.count}명)와 {PRIZES.bestReview.label}이 정해지고,
           4·5등과 1등은 현장에서 종이로 뽑아 이름을 입력하고, 6등은 사이트가 뽑아요. 한 사람은 하나만 받아요(겹치면 큰 상).
         </p>
         <p className="small">
@@ -2807,7 +2813,7 @@ function Scoring() {
             <li>응모권 상위({PRIZES.bestManito.label} 후보, 1등으로 뽑힌 사람은 빠지고 다음 순위가 받아요): {Object.entries(result.tickets || {}).filter(([, n]) => n > 0)
               .sort((x, y) => y[1] - x[1] || (result.tieBreak?.[y[0]] || 0) - (result.tieBreak?.[x[0]] || 0) || nameOf(x[0]).localeCompare(nameOf(y[0]), "ko")).slice(0, PRIZES.bestManito.count + 3)
               .map(([pid, n]) => `${nameOf(pid)} ${n}장${result.tieBreak?.[pid] ? `(♥ ${result.tieBreak[pid]})` : ""}`).join(", ") || "-"}
-              {" "}— 동점이면 내 미션 후기가 받은 공감(♥)이 많은 사람, 그래도 같으면 현장 숫자로 정해요</li>
+              {" "}— 동점이면 내 미션 후기가 받은 공감(♥)이 많은 사람, 그래도 같으면 사이트가 무작위로 정해요</li>
             <li>{PRIZES.bestReview.label}: {result.bestReview
               ? `${nameOf(result.bestReview.receiverPid)} (♥ ${result.bestReview.likes ?? "-"}, 당사자 공감 제외) "${String(result.bestReview.review).slice(0, 40)}…"`
               : "공감을 받은 후기가 없어 수상자가 없어요"}{result.bestReview ? " — 이 사람이 1·2등을 받으면 다음으로 공감이 많은 후기가 받아요" : ""}</li>

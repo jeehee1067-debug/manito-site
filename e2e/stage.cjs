@@ -1,0 +1,292 @@
+// 송년회 발표 화면의 모든 장면을 노트북(1280×720) 크기로 차례로 띄워 사진을 남기고, 한 장에 들어가는지(스크롤 없음) 확인한다.
+// 식순 장면(오늘의 식순·카드 쓰기·식순 제목), 결산 영상(식순 1번, 화면마다), 휴대폰 맨 위 "송년회 진행 중 : 지금 차례 …" 줄과
+// 짝 공개 때의 "내 차례" 알림(첫 주인공, 방금 공개된 마니또)도 확인한다.
+// 집계 결과(results/public)는 에뮬레이터에 직접 넣는다(24명, 3개 파트). 이름은 모두 지어낸 것이다.
+// 사진: e2e/shots/stage(또는 STAGE_SHOTS=경로). 짝 공개는 앞의 두 쌍만 찍고 나머지는 "남은 짝 건너뛰기"로 넘긴다.
+// 화면 크기: STAGE_W·STAGE_H(기본 1280×720), 사진 배율 STAGE_DSF(기본 1).
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const H = require("./helpers.cjs");
+const fs = require("node:fs");
+const path = require("node:path");
+const SHOTS = process.env.STAGE_SHOTS || path.join(__dirname, "shots", "stage");
+fs.mkdirSync(SHOTS, { recursive: true });
+const FS = `http://127.0.0.1:8080/v1/projects/${H.P}/databases/(default)/documents`;
+const owner = { Authorization: "Bearer owner", "Content-Type": "application/json" };
+const enc = (v) => (v === null ? { nullValue: null } : typeof v === "number" ? { integerValue: String(v) } : typeof v === "string" ? { stringValue: v } : typeof v === "boolean" ? { booleanValue: v }
+  : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } });
+const put = async (p, obj, mask = "") => { const r = await fetch(`${FS}/${p}${mask}`, { method: "PATCH", headers: owner, body: JSON.stringify({ fields: Object.fromEntries(Object.entries(obj).map(([k, x]) => [k, enc(x)])) }) }); if (!r.ok) throw new Error(`${p} ${r.status} ${await r.text()}`); };
+const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).then((r) => r.json()).then((j) => j.documents || []);
+
+const NAMES = "강도윤 권서아 남궁민 노하린 류지안 문채원 백시우 서윤호 송다인 신우진 안소율 양태오 엄지후 오세린 유하준 윤아린 임도현 장예린 전시원 정하율 조은우 차민서 최지아 홍서진".split(" ");
+const PARTS = ["가파트", "나파트", "다파트"];
+
+(async () => {
+  await H.reset();
+  const browser = await chromium.launch();
+  const errors = [], dialogs = [];
+  const mk = H.maker(browser, errors, dialogs);
+  const step = (s) => console.log("▶", s);
+  const N = NAMES.length;
+
+  step(`명단 ${N}명 → 배정 → 집계 결과를 직접 넣고 공개 단계로`);
+  const admin = await mk("운영자", { width: Number(process.env.STAGE_W || 1280), height: Number(process.env.STAGE_H || 720) }, { deviceScaleFactor: Number(process.env.STAGE_DSF || 1) });
+  const inv = await H.setupAdmin(admin, NAMES.map((n, i) => `${n}\t${PARTS[i % 3]}\tuser${i + 1}`));
+  const pidOf = Object.fromEntries((await list("roster")).map((d) => [d.fields.name.stringValue, d.name.split("/").pop()]));
+  const nameOf = Object.fromEntries(Object.entries(pidOf).map(([n, pid]) => [pid, n]));
+  const P = (k) => pidOf[NAMES[k - 1]];
+  const pairs = (await list("assignments")).map((d) => ({ giverPid: d.name.split("/").pop(), receiverPid: d.fields.receiverPid.stringValue }));
+  assert.equal(pairs.length, N);
+  // 휴대폰 두 대: 짝 공개의 첫 주인공(이름순 처음인 받는 사람)과 그 사람의 마니또(방금 공개돼 다음 차례가 되는 사람)
+  const giverOfName = Object.fromEntries(pairs.map((p) => [nameOf[p.receiverPid], nameOf[p.giverPid]]));
+  const FIRST = [...NAMES].sort((a, b) => a.localeCompare(b, "ko"))[0];
+  const SECOND = giverOfName[FIRST];
+  const phoneA = await mk(FIRST, { width: 390, height: 780 });
+  await H.signup(phoneA, inv[FIRST], "first@example.com");
+  const phoneB = await mk(SECOND, { width: 390, height: 780 });
+  await H.signup(phoneB, inv[SECOND], "second@example.com");
+  console.log(`  휴대폰: 첫 주인공 ${FIRST}, 그 마니또 ${SECOND}`);
+  for (let k = 1; k <= N; k++) await put(`avatars/${P(k)}`, { avatar: (k * 3) % 8, n: 1 });
+
+  const T = await import("../src/lib/titles.js");
+  const { MISSION_CARDS } = await import("../src/lib/constants.js");
+  const card = (level, i) => MISSION_CARDS[level][i % MISSION_CARDS[level].length].text;
+  const tickets = Object.fromEntries(NAMES.map((n, i) => [pidOf[n], Math.max(3, 17 - Math.floor(i * 0.6))]));
+  const giverOf = Object.fromEntries(pairs.map((p) => [p.receiverPid, p.giverPid]));
+  // 지목: 앞의 절반은 맞히고(그중 일부는 일찍부터), 나머지는 다른 사람을 찍음
+  const guesses = {}, noticed = {};
+  pairs.forEach((p, i) => {
+    if (i % 2 === 0) { guesses[p.receiverPid] = p.giverPid; noticed[p.receiverPid] = i % 4 === 0 ? 1 : 4; }
+    else guesses[p.receiverPid] = pairs[(i + 3) % N].giverPid;
+  });
+  const story = Object.fromEntries(pairs.map((p, i) => [p.giverPid, [
+    { slot: 1, level: ["easy", "normal", "hard"][i % 3], text: card(["easy", "normal", "hard"][i % 3], i), done: true, redeemed: true },
+    { slot: 2, level: ["normal", "hard"][i % 2], text: card(["normal", "hard"][i % 2], i + 1), done: true, redeemed: i % 5 !== 0 },
+    { slot: 3, level: i % 3 === 0 ? "praise" : "hard", text: i % 3 === 0 ? "올해의 칭찬 한 줄" : card("hard", i + 2), done: true, redeemed: i % 4 !== 0 },
+  ]]));
+  const praises = pairs.slice(0, 18).map((p, i) => ({ receiverPid: p.receiverPid, message: [
+    "회의 때마다 차분하게 정리해 주셔서 늘 든든했어요. 올해도 정말 고생 많으셨어요!",
+    "웃는 얼굴로 먼저 인사해 주셔서 아침마다 기분이 좋아졌어요.",
+    "바쁜 와중에도 질문하면 끝까지 설명해 주셔서 감사했어요.",
+    "늘 꼼꼼하게 챙겨 주시는 모습 보고 많이 배웠습니다.",
+    "분위기 메이커! 덕분에 사무실이 따뜻했어요.",
+    "어려운 일도 척척 해내시는 모습이 멋져요. 내년에도 함께해요!",
+  ][i % 6] }));
+  const reviewRank = [
+    { code: "AAAA", review: "매주 책상에 놓인 간식과 쪽지 덕분에 3주가 정말 즐거웠어요. 누군지 너무 궁금했는데 드디어!", receiverPid: P(6), likes: 14 },
+    { code: "BBBB", review: "실황 중계 쪽지 읽고 사무실에서 혼자 웃었어요. 고마워요!", receiverPid: P(9), likes: 11 },
+  ];
+  const titleOf = (key, winners, value = 0) => ({ ...T.TITLES.find((t) => t.key === key), winners, value });
+  const titles = [
+    titleOf("challenge", [P(3), P(5)], 3),
+    titleOf("gold", [P(7), P(8), P(12)]),
+    titleOf("notes", [P(11)], 9),
+    titleOf("invisible", [4, 10, 13, 14, 15, 16, 17, 18, 19].map(P)),
+  ];
+  const goldWinners = { 2: [5, 6, 7, 8, 9].map(P), 3: [11, 12, 13, 14, 15].map(P) };
+  const partBoard = [
+    { part: "가파트", members: 8, done: 24, max: 24, winner: true },
+    { part: "나파트", members: 8, done: 23, max: 24, winner: false },
+    { part: "다파트", members: 8, done: 21, max: 24, winner: false },
+  ];
+  await put("results/public", {
+    pairs, tickets, ticketDetail: {}, draws: {}, step: 0, praises, partBoard, tieBreak: { [P(2)]: 12, [P(3)]: 8 },
+    bestReview: reviewRank[0], reviewRank, guesses, noticed, story,
+    stats: { people: N, missions: 70, notes: 46, reviews: 64, likes: 312, toManito: 98, angelMissions: 1, correct: 12, guessed: 23, angelVolunteers: 18,
+      recap: {
+        weeks: { 1: 96, 2: 92, 3: 100 }, levels: { easy: 14, normal: 26, hard: 20, gold: 6, praise: 5 }, how: { real: 31, site: 35 }, cost: 17,
+        popular: [{ title: "방탈출 쪽지", level: "normal", gold: false, n: 9 }, { title: "마니또 카페", level: "hard", gold: true, n: 4 }, { title: "대상 책상 위에 간식 하나 몰래 두기", level: "normal", gold: false, n: 4 }],
+        messages: 182, chars: 23418, notes: 46, praise: 24, toManito: 98, guesses: 61, faces: NAMES.map((n) => pidOf[n]),
+      } },
+    angels: [{ angelPid: P(20), done: 1, order: 1 }], titles, goldWinners,
+  });
+  await put("config/app", { phase: 5, week: 3 }, "?updateMask.fieldPaths=phase&updateMask.fieldPaths=week");
+
+  await admin.reload();
+  await H.tab(admin, "결과");
+  await H.panel(admin, "발표 화면").getByRole("button", { name: "발표 화면 열기" }).click();
+  const pres = admin.locator(".presenter");
+  await pres.waitFor();
+  const nextBtn = pres.getByRole("button", { name: "다음 ▶" });
+  const title = (t) => pres.locator(".pres-title", { hasText: t });
+  let shot = 0;
+  const fits = async (label) => {
+    const [sh, ch] = await pres.evaluate((el) => { const st = el.querySelector(".pres-stage"); return [st.scrollHeight, st.clientHeight]; });
+    if (sh > ch + 1 && process.env.STAGE_SOFT) { console.log(`  넘침 ${label}: 내용 ${sh}px, 화면 ${ch}px`); return; }
+    assert.ok(sh <= ch + 1, `${label}: 한 장에 들어간다 — 내용 ${sh}px, 화면 ${ch}px`);
+  };
+  const snap = async (label) => {
+    await admin.waitForTimeout(2300); // 나타나는 움직임이 끝난 뒤
+    await fits(label);
+    shot++;
+    await admin.screenshot({ path: path.join(SHOTS, `${String(shot).padStart(2, "0")}-${label}.png`) });
+  };
+  const next = async () => { await nextBtn.click(); await admin.waitForTimeout(150); };
+  // 이펙트가 터지는 순간의 사진(번호 없이 fx-*.png): 장면이 나온 뒤 ms만큼 기다려 찍는다
+  const fx = async (label, ms) => { await admin.waitForTimeout(ms); await admin.screenshot({ path: path.join(SHOTS, `fx-${label}.png`) }); };
+  const kind = async () => pres.locator(".pres-stage").evaluate((el) => el.innerText.slice(0, 40).replace(/\s+/g, " "));
+
+  // 휴대폰 맨 위 줄(어느 탭에서나)
+  const lineOf = (page) => page.locator(".stage-bar .stage-text");
+  const phoneLine = async (want) => {
+    for (const page of [phoneA, phoneB]) {
+      if (want === null) { await page.locator(".stage-bar").waitFor({ state: "detached", timeout: 8000 }); continue; }
+      await lineOf(page).filter({ hasText: want }).waitFor({ timeout: 8000 });
+    }
+  };
+  const turnPop = (page) => page.locator(".gold-pop.is-turn");
+  // 휴대폰(세로) 결과 탭 사진: 두 번째 휴대폰은 결과 탭을 열어 둔 채로 따라간다
+  const phoneShot = async (label) => {
+    await phoneB.waitForTimeout(1500);
+    await phoneB.screenshot({ path: path.join(SHOTS, `phone-results-${label}.png`), fullPage: true });
+  };
+
+  step("시작 전: 오늘의 식순 → 카드 쓰기 (휴대폰: 곧 시작해요 → 지금 차례 카드 쓰기)");
+  await H.tab(phoneA, "내 미션"); // 결과 탭이 아닌 곳에서도 보이는지
+  await pres.locator(".pres-program").waitFor();
+  await snap("program");
+  await phoneLine("송년회 진행 중 : 곧 시작해요");
+  await H.tab(phoneB, "결과");
+  await phoneShot("0-before");
+  await next(); await title("카드를 써 주세요").waitFor(); await snap("card-write");
+  await phoneLine("송년회 진행 중 : 지금 차례 카드 쓰기");
+  await phoneA.locator(".stage-bar").getByRole("button", { name: "결과 보기" }).waitFor();
+
+  step("식순 1. 결산 영상: 화면마다 사진(아래 점으로 넘김), 저절로도 넘어간다");
+  await next(); await pres.locator(".recap[data-frame=open]").waitFor();
+  await phoneLine("송년회 진행 중 : 지금 차례 1. 3주 결산의 시간");
+  const frames = await pres.locator(".recap-nav button").count();
+  assert.equal(frames, 9, "결산 영상 9화면(숫자가 모두 있을 때)");
+  await pres.locator(".recap[data-frame=people]").waitFor({ timeout: 7000 }); // 저절로 넘어감
+  for (let j = 0; j < frames; j++) {
+    await pres.locator(".recap-nav button").nth(j).click();
+    const f = await pres.locator(".recap").getAttribute("data-frame");
+    await snap(`recap-${j}-${f}`);
+  }
+  await pres.locator(".recap .pres-title", { hasText: "3주 동안 정말 고마웠어요!" }).waitFor();
+  const words = await pres.locator(".recap").innerText().catch(() => "");
+  for (const n of NAMES) assert.ok(!words.includes(n), "결산 영상에 이름이 없다");
+  await next(); await snap("parts");
+  await next(); await snap("part-winner");
+
+  step("식순 2. 마니또 정체 공개: 첫 주인공·방금 공개된 마니또에게 '내 차례' 알림, 휴대폰 줄에 공개한 짝 수");
+  await next(); await snap("chain-intro");
+  await phoneLine(`송년회 진행 중 : 지금 차례 2. 마니또 정체 공개 · 0/${N}쌍`);
+  await next(); await snap("pair-ask-0");
+  await turnPop(phoneA).getByText("지금 내 차례예요!").waitFor({ timeout: 8000 });
+  assert.equal(await turnPop(phoneB).count(), 0, "아직 공개 전인 마니또에게는 뜨지 않는다");
+  await phoneA.screenshot({ path: path.join(SHOTS, "phone-turn-ask.png") });
+  await turnPop(phoneA).getByRole("button", { name: "확인" }).click();
+  await next();
+  assert.equal(await pres.locator(".fx-layer .fx-burst i").count(), 36, "짝 공개: 색종이 폭죽");
+  await pres.locator(".pres-spot .fx-rays").waitFor({ state: "attached" });
+  await fx("pair-1-silhouette", 350); await fx("pair-2-burst", 850);
+  await snap("pair-show-0");
+  assert.equal(await pres.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, "이펙트가 화면 폭을 넓히지 않는다");
+  await turnPop(phoneB).getByText("내가 공개됐어요! 다음은 내 차례").waitFor({ timeout: 8000 });
+  await turnPop(phoneB).getByText(`${FIRST}님의 마니또로 공개됐어요`).waitFor();
+  await phoneLine(`송년회 진행 중 : 지금 차례 2. 마니또 정체 공개 · 1/${N}쌍`);
+  await phoneB.screenshot({ path: path.join(SHOTS, "phone-turn-shown.png") });
+  assert.equal(await turnPop(phoneA).count(), 0, "첫 주인공에게는 다시 뜨지 않는다");
+  await turnPop(phoneB).getByRole("button", { name: "확인" }).click();
+  await next(); await snap("pair-ask-1");
+  await phoneB.waitForTimeout(2500);
+  assert.equal(await turnPop(phoneB).count(), 0, "이어지는 '누구의 마니또는?' 장면에서 같은 알림이 다시 뜨지 않는다");
+  await next();
+  // 두 번째 휴대폰(결과 탭)의 주인공: 내 마니또가 열리는 순간 색종이(기기마다 한 번)
+  await phoneB.locator(".fx-layer .fx-burst").waitFor({ state: "attached", timeout: 8000 });
+  await phoneB.waitForTimeout(450);
+  await phoneB.screenshot({ path: path.join(SHOTS, "fx-phone-manito.png") });
+  await snap("pair-show-1");
+  await phoneLine(`송년회 진행 중 : 지금 차례 2. 마니또 정체 공개 · 2/${N}쌍`);
+  await phoneA.screenshot({ path: path.join(SHOTS, "phone-line.png") });
+  await phoneShot("1-pairs");
+  await pres.getByRole("button", { name: /남은 짝 건너뛰/ }).click();
+
+  step("식순 3. 명탐정 · 수호천사 · 칭호");
+  await title("명탐정 · 수호천사 · 칭호").waitFor();
+  await snap("sec3");
+  await phoneLine("송년회 진행 중 : 지금 차례 3. 명탐정 · 수호천사 · 칭호");
+  await next(); await pres.locator(".pres-h2", { hasText: "명탐정" }).waitFor();
+  await snap("detective");
+  await next(); await snap("angels");
+  await next(); await snap("praise");
+  for (const t of ["도전왕", "황금손", "쪽지 장인", "투명 마니또"]) { await next(); await title(t).waitFor(); await snap(`title-${t}`); }
+  await next(); await snap("gold");
+  await phoneShot("2-records");
+  await next(); await title("저녁 식사").waitFor(); await snap("sec4");
+  await phoneLine("송년회 진행 중 : 지금 차례 4. 저녁 식사");
+  await next(); await title("시상 · 추첨").waitFor(); await snap("sec5");
+  await phoneLine("송년회 진행 중 : 지금 차례 5. 시상 · 추첨");
+
+  step("시상: 숫자 → 2등 → 3등 → 4·5등(종이) → 1등 → 겹친 자리 → 6등 → 끝");
+  await next(); await title("시상을 시작합니다!").waitFor();
+  await snap("draw-go");
+  await pres.getByRole("button", { name: "🎁 시상 시작" }).click(); // 추첨 숫자는 사이트가 고른다
+  await pres.getByText(/추첨 숫자 \d{6} · 다음 장면부터 시상합니다/).waitFor();
+  await snap("draw-go-done");
+  for (let k = 0; k < 3; k++) {
+    await next();
+    if (k === 0) { await fx("best-1-drum", 800); await fx("best-2-burst", 1250); }
+    await snap(`best-${k}`);
+  }
+  await next(); await fx("review-burst", 1650); await snap("best-review");
+  const pick = async (name) => {
+    await pres.locator(".name-input").first().fill(name);
+    await pres.locator(".name-hits button", { hasText: name }).first().click();
+    await pres.locator(".pres-person b", { hasText: name }).first().waitFor();
+  };
+  const S = await import("../src/lib/scoring.js");
+  const taken = new Set(S.resolvePrizes({ ...(await H.prizeInput()), withGrand: false }).best.concat([P(9), P(6)]));
+  const free = NAMES.filter((n) => !taken.has(pidOf[n]));
+  await next(); await title("4등 응모권 추첨").waitFor();
+  await snap("t4-empty");
+  await pick(free[0]);
+  await pres.locator(".pres-person.is-new b", { hasText: free[0] }).waitFor(); // 방금 뽑힌 이름: 금빛 고리 + 폭죽
+  await fx("t4-pick", 250);
+  for (const n of free.slice(1, 4)) await pick(n);
+  await snap("t4-done");
+  await next(); await title("5등 응모권 추첨").waitFor();
+  await admin.waitForTimeout(800); // 장면 번호가 저장된 뒤에 입력(같은 문서의 트랜잭션과 겹치면 다시 시도 경고가 남는다)
+  for (const n of free.slice(4, 11)) await pick(n);
+  await snap("t5-done");
+  await next(); await title("1등 대추첨").waitFor();
+  await admin.waitForTimeout(800);
+  await pick(free[12]);
+  await pres.locator(".fx-layer .fx-rain i").first().waitFor({ state: "attached" }); // 1등: 색종이가 계속 내린다
+  await fx("grand-burst", 450);
+  await snap("grand");
+  await next(); await pres.getByText("겹친 자리 다시 채우기").waitFor();
+  await snap("refill");
+  await next(); await title("6등 응모권 추첨").waitFor();
+  await snap("online-before");
+  await pres.getByRole("button", { name: "6등 추첨하기" }).click();
+  await pres.getByRole("button", { name: "6등 추첨 확정" }).click();
+  // 약 3초에 한 명씩: 처음에는 모두 선물 상자, 큰 화면에 한 명 나오면 휴대폰 결과 탭에도 그 한 명만
+  await pres.locator(".pres-person.is-slot").first().waitFor({ timeout: 8000 });
+  const total6 = (await H.prizeInput()).draws.t6.winners.length;
+  assert.ok(total6 >= 3, `6등 당첨자가 여럿이어야 한 명씩 공개를 확인한다(${total6}명)`);
+  const opened = () => pres.locator(".pres-person:not(.is-slot)").count();
+  assert.equal(await opened(), 0, "뽑은 직후에는 아직 아무도 공개되지 않았다");
+  const prizeB = H.panel(phoneB, "추첨·시상");
+  await prizeB.getByText(`한 명씩 뽑는 중 (0 / ${total6})`).waitFor({ timeout: 8000 });
+  await prizeB.getByText(`한 명씩 뽑는 중 (1 / ${total6})`).waitFor({ timeout: 8000 });
+  assert.ok((await opened()) >= 1 && (await opened()) <= 2, "큰 화면에도 한 명씩");
+  await prizeB.getByText(`한 명씩 뽑는 중 (2 / ${total6})`).waitFor({ timeout: 8000 });
+  shot++; await admin.screenshot({ path: path.join(SHOTS, `${String(shot).padStart(2, "0")}-online-live.png`) });
+  await phoneB.screenshot({ path: path.join(SHOTS, "phone-results-online-live.png"), fullPage: true });
+  await H.finishOnline(pres, admin);
+  await pres.getByText("휴대폰 결과 탭에서 내 이름을 확인하세요").waitFor({ timeout: 10000 });
+  assert.equal(await opened(), total6, "모두 공개");
+  assert.equal(await prizeB.getByText(/한 명씩 뽑는 중/).count(), 0, "다 공개되면 휴대폰에도 모두");
+  await snap("online-done");
+  await phoneShot("3-prizes");
+  await next(); await snap("end");
+  await phoneLine(null); // 끝나면 휴대폰 줄이 사라진다
+  console.log(`  사진 ${shot}장 + 휴대폰 7장: ${SHOTS}`);
+
+  await browser.close();
+  console.log("\n콘솔 오류·경고", errors.length, "건"); errors.slice(0, 8).forEach((e) => console.log("  ", e));
+  if (errors.length) process.exit(1);
+  console.log("완료");
+})().catch((e) => { console.error("실패:", e.message.split("\n").slice(0, 8).join("\n")); process.exit(1); });

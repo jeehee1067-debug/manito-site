@@ -46,6 +46,20 @@ export function Gifts({ scale }) {
   );
 }
 
+// 송년회 발표 화면(Reveal.jsx Presenter)의 장식: 눈, 위쪽 전구 줄, 아래 양쪽 트리와 선물. 내용 뒤에 깔린다(xmas.css .pres-deco).
+export function PresenterDeco() {
+  return (
+    <div className="pres-deco" aria-hidden="true">
+      <div className="pres-snow"><i /><i /></div>
+      <div className="garland pres-garland" />
+      <img className="px-art pres-tree left" src={treeUrl} alt="" />
+      <img className="px-art pres-gift left" src={giftRedUrl} alt="" />
+      <img className="px-art pres-tree right" src={treeUrl} alt="" />
+      <img className="px-art pres-gift right" src={giftGreenUrl} alt="" />
+    </div>
+  );
+}
+
 export function XmasFooter() {
   return (
     <footer className="xmas-footer">

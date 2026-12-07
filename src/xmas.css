@@ -121,3 +121,21 @@
 @media (prefers-reduced-motion: reduce) {
   .snow i, .garland::before, .garland::after { animation: none; }
 }
+
+/* ---------- 송년회 발표 화면: 눈·전구 줄·트리와 선물(Reveal.jsx Presenter, xmas.jsx PresenterDeco) ---------- */
+.pres-deco { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.pres-snow { position: absolute; inset: 0; opacity: 0.8; }
+.pres-snow i { position: absolute; left: 0; right: 0; background-repeat: repeat; image-rendering: pixelated; will-change: transform; }
+.pres-snow i:nth-child(1) { top: -120px; bottom: 0; background-image: url("./assets/xmas/snow-a.svg"); background-size: 120px 120px; animation: snow-a 10s linear infinite; }
+.pres-snow i:nth-child(2) { top: -180px; bottom: 0; right: -180px; background-image: url("./assets/xmas/snow-b.svg"); background-size: 180px 180px; animation: snow-b 16s linear infinite; }
+.pres-garland { position: absolute; top: 0; left: 0; right: 0; margin: 0; }
+/* 트리 22px·선물 12px 원본의 정수 배 */
+.pres-tree { position: absolute; bottom: 44px; height: 132px; opacity: 0.95; filter: drop-shadow(0 6px 0 rgba(0, 0, 0, 0.45)); }
+.pres-gift { position: absolute; bottom: 44px; height: 36px; filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.45)); }
+.pres-tree.left { left: 14px; }
+.pres-gift.left { left: 128px; }
+.pres-tree.right { right: 14px; }
+.pres-gift.right { right: 128px; }
+@media (max-height: 760px) { .pres-tree { height: 88px; } .pres-gift { height: 24px; left: auto; } .pres-gift.left { left: 92px; } .pres-gift.right { right: 92px; } }
+@media (max-width: 900px) { .pres-tree, .pres-gift { display: none; } }
+@media (prefers-reduced-motion: reduce) { .pres-snow i { animation: none; } }

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { assignManito, assignmentMemo, generateCodes } from "../src/lib/assign.js";
 import { angelQueue, needyReceivers, matchAngels, angelQueueStatus } from "../src/lib/angels.js";
 import { pickBestReview, rankReviews, reviewLikes, missionLikes, cardLevel, cardCost, computeTickets, weightedDraw, partStandings, weeklyPartBoard, seededDraw, seededTop, resolvePrizes, drawOnline, verifyOnline, PRIZE_ORDER, PAPER_TIERS, ONLINE_PRIZE, noticedWeeks } from "../src/lib/scoring.js";
-import { pairChain, buildSlides, revealedUpTo } from "../src/lib/reveal.js";
+import { pairChain, buildSlides, revealedUpTo, stageInfo, stageLabel, onlineShown, PROGRAM } from "../src/lib/reveal.js";
+import { recapStats } from "../src/lib/recap.js";
 import { readFileSync } from "node:fs";
 import { seededRandom } from "../src/lib/random.js";
 import { parseRosterLine, rosterSummary, summaryToList, sameSummary } from "../src/lib/roster.js";
@@ -1209,7 +1210,7 @@ test("발표 화면: 짝은 원을 따라 잇고(공개된 마니또가 다음 �
   // 공감을 받은 후기가 없으면 3등 장면이 없다
   assert.ok(!buildSlides({ ...r, bestReview: null }, (x) => x).some((x) => x.id === "bestReview"));
   assert.ok(buildSlides({ ...r, bestReview: null, reviewRank: [{ code: "A" }] }, (x) => x).some((x) => x.id === "bestReview"));
-  assert.equal(slides[0].type, "intro");
+  assert.deepEqual(slides.slice(0, 3).map((x) => x.type), ["program", "cardWrite", "intro"]);
   assert.equal(slides.at(-1).type, "end");
   // 참여자 화면: 넘긴 장면까지만, step이 없는 예전 결과는 모두
   assert.equal(revealedUpTo({ step: 0 }, slides), 1);
@@ -1728,7 +1729,7 @@ test("발표 화면: 칭호는 받은 사람이 있는 것만 한 장면씩, 그
     goldWinners: { 3: ["B"], 2: ["A"] },
   };
   const ids = buildSlides(r, (x) => x).map((x) => x.id);
-  assert.deepEqual(ids.slice(ids.indexOf("praise"), ids.indexOf("drawGo") + 1), ["praise", "title_challenge", "title_notes", "title_invisible", "gold", "drawGo"]);
+  assert.deepEqual(ids.slice(ids.indexOf("praise"), ids.indexOf("drawGo") + 1), ["praise", "title_challenge", "title_notes", "title_invisible", "gold", "sec4", "sec5", "drawGo"]);
   assert.deepEqual(goldWinnerWeeks(r), [{ week: 2, winners: ["A"] }, { week: 3, winners: ["B"] }]);
   // 추첨한 주차가 없거나 당첨자가 없으면 쿠폰 장면이 없다. 예전 집계(칭호·쿠폰 없음)는 장면이 그대로
   assert.ok(!buildSlides({ ...r, goldWinners: { 2: [] } }, (x) => x).some((x) => x.id === "gold"));
@@ -2271,4 +2272,89 @@ test("보안 규칙의 쪽지 글자 수(deliveries·angelGifts message)가 NOTE
   assert.equal(limits.length, 2, "deliveries와 angelGifts 두 곳");
   limits.forEach((n) => assert.equal(n, NOTE_MAX));
   assert.equal(NOTE_MAX, 2000);
+});
+
+// 송년회 "숨은 수호천사" 장면 소개 글(사용자가 정함, 12/7: 수호천사만 소개, 대상은 밝히지 않음)
+import { angelIntro } from "../src/lib/reveal.js";
+test("수호천사 장면: 한 명이고 지원자가 많았으면 '아주 빠르게 지원해 주신 한 분', 대상 이야기는 없다", () => {
+  assert.equal(angelIntro(1, 24), "수호천사 지원자는 많았지만, 다들 열심히 참여해 주신 덕분에 아주 빠르게 지원해 주신 한 분에게만 기회가 있었어요.");
+  // 지원자 수를 모르거나 한 명뿐이면 "많았지만"이라고 하지 않는다(사실과 다르게 말하지 않게)
+  assert.doesNotMatch(angelIntro(1, null), /많았지만/);
+  assert.doesNotMatch(angelIntro(1, 1), /많았지만/);
+  assert.match(angelIntro(3, 24), /분들/);
+});
+
+test("송년회 식순: 장면마다 식순 번호, 시작 전 장면·식순 제목 장면이 늘 있고 엽서와 같은 순서", () => {
+  assert.deepEqual(PROGRAM.map((p) => p.title), ["3주 결산의 시간", "마니또 정체 공개", "명탐정 · 수호천사 · 칭호", "저녁 식사", "시상 · 추첨"]);
+  assert.match(PROGRAM[4].sub, /50만원 상품권/);
+  const pairs = [{ giverPid: "A", receiverPid: "B" }, { giverPid: "B", receiverPid: "C" }, { giverPid: "C", receiverPid: "A" }];
+  const r = { pairs, partBoard: [{ part: "가" }], praises: [{}], angels: [{ angelPid: "A", done: 1 }], bestReview: { review: "x" } };
+  const slides = buildSlides(r, (x) => x);
+  const secOf = Object.fromEntries(slides.map((x) => [x.id, x.sec]));
+  assert.deepEqual([secOf.program, secOf.cardWrite, secOf.intro, secOf.parts, secOf.partWinner, secOf.chainIntro, secOf.ask0, secOf.show2], [0, 0, 1, 1, 1, 2, 2, 2]);
+  assert.deepEqual([secOf.sec3, secOf.detective, secOf.angels, secOf.praise, secOf.sec4, secOf.sec5, secOf.drawGo, secOf.end], [3, 3, 3, 3, 4, 5, 5, 5]);
+  // 식순 번호는 앞으로만 간다(되돌아가지 않는다)
+  assert.ok(slides.every((x, i) => i === 0 || x.sec >= slides[i - 1].sec));
+  // 짝 공개 장면이 없어도(예전 집계) 식순 장면 수는 같다
+  const bare = buildSlides({ pairs: [] }, (x) => x).map((x) => x.id);
+  assert.deepEqual(bare.filter((x) => ["program", "cardWrite", "intro", "chainIntro", "sec3", "sec4", "sec5"].includes(x)), ["program", "cardWrite", "intro", "chainIntro", "sec3", "sec4", "sec5"]);
+});
+
+test("휴대폰 '지금 차례'(public/stage): 식순, 공개한 짝 수, 카드를 들고 일어날 사람", () => {
+  // 원 하나: A의 마니또는 C → C의 마니또는 B → B의 마니또는 A(원이 닫힘)
+  const pairs = [{ giverPid: "C", receiverPid: "A" }, { giverPid: "B", receiverPid: "C" }, { giverPid: "A", receiverPid: "B" }];
+  const slides = buildSlides({ pairs }, (x) => x);
+  const at = (id) => stageInfo(slides, slides.findIndex((x) => x.id === id));
+  assert.deepEqual({ ...at("program") }, { step: 0, total: slides.length, id: "program", sec: 0, pairs: null, turn: null, turnKind: null, about: null });
+  assert.equal(stageLabel(at("program")), "곧 시작해요");
+  assert.equal(stageLabel(at("cardWrite")), "카드 쓰기");
+  assert.equal(stageLabel(at("intro")), "1. 3주 결산의 시간");
+  assert.deepEqual(at("chainIntro").pairs, [0, 3]);
+  assert.equal(stageLabel(at("chainIntro")), "2. 마니또 정체 공개");
+  // 첫 주인공 A: "누구의 마니또는?" 장면에서 알림
+  assert.deepEqual([at("ask0").turn, at("ask0").turnKind, at("ask0").about, at("ask0").pairs], ["A", "ask", null, [0, 3]]);
+  // 정답 장면: 방금 공개된 C가 다음 주인공(다음 "누구의 마니또는?" 장면도 같은 알림)
+  assert.deepEqual([at("show0").turn, at("show0").turnKind, at("show0").about, at("show0").pairs], ["C", "shown", "A", [1, 3]]);
+  assert.deepEqual([at("ask1").turn, at("ask1").turnKind, at("ask1").about], ["C", "shown", "A"]);
+  // 마지막 짝: 원이 닫힘(첫 주인공 A가 마지막 카드를 받는다)
+  assert.deepEqual([at("show2").turn, at("show2").turnKind, at("show2").about, at("show2").pairs], ["A", "last", "B", [3, 3]]);
+  // 짝 공개가 끝나면 알림 없음, 짝 수도 없음
+  assert.deepEqual([at("detective").turn, at("detective").pairs, stageLabel(at("detective"))], [null, null, "3. 명탐정 · 수호천사 · 칭호"]);
+  assert.equal(stageLabel(at("drawGo")), "5. 시상 · 추첨");
+  assert.equal(stageInfo(slides, 999), null);
+});
+
+test("결산 영상 숫자(recap): 주차별 완료율·고른 카드·오간 글, 이름 없음", () => {
+  const people = [
+    { pid: "A", joined: true }, { pid: "B", joined: true }, { pid: "C", joined: true }, { pid: "D", joined: true, dropout: true }, { pid: "E", joined: false },
+  ];
+  const missions = {
+    A: { done: { 1: true, 2: true, 3: true }, choices: { 1: { level: "easy", cardId: "e1", text: "x" }, 2: { level: "hard", cardId: "h15", text: "x" }, 3: { level: "praise" } } },
+    B: { done: { 1: true, 2: true }, choices: { 1: { level: "normal", cardId: "n1", text: "x" }, 2: { level: "normal", cardId: "n1", text: "x" } } },
+    C: { done: { 1: true }, choices: { 1: { level: "easy", cardId: "e1", text: "x" }, 2: { level: "hard", cardId: "h1", text: "x" } } },
+  };
+  const deliveries = {
+    a: { kind: "mission", message: "안녕 하세요" }, b: { kind: "note", message: "  " }, c: { kind: "praise", message: "최고" }, d: { kind: "note", message: "가린 글", hidden: true }, e: { kind: "note", message: "또" },
+  };
+  // D는 2주차부터 빠졌다(meta/handover): 1주차 분모에는 들어가고 2·3주차에는 빠진다
+  const x = recapStats({ people, missions, deliveries, toManito: { t1: {}, t2: {} }, midGuesses: { A: { guesses: { 1: "B", 2: "C" } }, B: { guesses: { 1: "A" } } }, handover: [{ left: "D", fromSlot: 2 }] });
+  assert.deepEqual(x.weeks, { 1: 75, 2: 67, 3: 33 });
+  assert.deepEqual(x.levels, { easy: 2, normal: 2, hard: 0, gold: 1, praise: 1 });
+  assert.equal(x.how.real + x.how.site, 5);
+  assert.equal(x.popular[0].n, 2);
+  assert.equal(x.popular.length, 3);
+  assert.ok(x.popular.some((c) => c.gold));
+  assert.deepEqual([x.messages, x.chars, x.notes, x.praise, x.toManito, x.guesses], [3, 8, 1, 1, 2, 3]); // 글자 수는 띄어쓰기 빼고(안녕하세요 5 + 최고 2 + 또 1)
+  assert.deepEqual(x.faces, ["A", "B", "C"]);
+  // 숫자와 카드 이름, 캐릭터용 pid만 담는다(이름·짝 없음)
+  assert.deepEqual(Object.keys(x).sort(), ["chars", "cost", "faces", "guesses", "how", "levels", "messages", "notes", "popular", "praise", "toManito", "weeks"]);
+});
+
+test("6등 한 명씩 공개: 참여자 화면은 발표 화면이 남긴 수만큼만, 그 장면이 아니거나 숫자가 없으면 모두", () => {
+  assert.equal(onlineShown({ id: "draw_t6", t6n: 0 }, 20), 0);
+  assert.equal(onlineShown({ id: "draw_t6", t6n: 7 }, 20), 7);
+  assert.equal(onlineShown({ id: "draw_t6", t6n: 99 }, 20), 20, "전체보다 많을 수 없다");
+  assert.equal(onlineShown({ id: "draw_t6" }, 20), 20, "숫자가 없으면 모두(발표 화면을 닫았다 연 경우)");
+  assert.equal(onlineShown({ id: "end", t6n: 3 }, 20), 20, "다음 장면으로 넘어갔으면 모두");
+  assert.equal(onlineShown(null, 20), 20);
 });
