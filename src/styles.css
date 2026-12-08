@@ -798,11 +798,26 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
   .recap-grid img { border-width: 3px; }
 }
 /* 소개하고 싶은 후기: 글이 길수록 글씨를 줄여 한 장에 담는다(줄바꿈은 그대로).
-   --fit(Reveal.jsx useFit): 그래도 넘치면 화면이 재서 줄이는 값 — 글씨는 0.75(사진 화면의 후기는 0.82)까지, 사진은 0.5까지 */
-.pres-quote.share { max-width: 100%; box-sizing: border-box; text-align: left; white-space: pre-line; overflow-wrap: anywhere; font-size: calc(clamp(18px, 2.4vw, 30px) * max(var(--fit, 1), 0.75)); }
-.pres-quote.share.sz-m { font-size: calc(clamp(16px, 2.2vw, 28px) * max(var(--fit, 1), 0.75)); }
-.pres-quote.share.sz-l { font-size: calc(clamp(14px, 1.95vw, 25px) * max(var(--fit, 1), 0.75)); }
-.pres-quote.share.sz-xl { font-size: calc(clamp(13px, 1.7vw, 22px) * max(var(--fit, 1), 0.75)); line-height: 1.45; }
+   --fit(Reveal.jsx useFit): 그래도 넘치면 화면이 재서 줄이는 값 — 글씨는 --floor(한 편 0.75, 여러 편 나란히 0.6. 사진 화면의 후기는 0.82)까지, 사진은 0.5까지 */
+.pres-quote.share { --fs: clamp(18px, 2.4vw, 30px); --floor: 0.75; max-width: 100%; box-sizing: border-box; text-align: left; white-space: pre-line; overflow-wrap: anywhere; font-size: calc(var(--fs) * max(var(--fit, 1), var(--floor))); }
+.pres-quote.share.sz-m { --fs: clamp(16px, 2.2vw, 28px); }
+.pres-quote.share.sz-l { --fs: clamp(14px, 1.95vw, 25px); }
+.pres-quote.share.sz-xl { --fs: clamp(13px, 1.7vw, 22px); line-height: 1.45; }
+/* 작성자 이름과 한 줄 소개, 같은 작성자의 후기는 나란히(좁은 화면에서는 아래로 이어서) */
+.share-who { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 2px 0 12px; text-align: left; }
+.share-name { margin: 0; font-family: var(--font); font-weight: 700; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45); font-size: clamp(22px, 3.2vw, 42px); line-height: 1.15; color: var(--st-gold); }
+.share-intro { margin: 4px 0 0; font-family: var(--font-read); font-size: clamp(13px, 1.6vw, 20px); color: var(--st-soft); }
+.share-list { display: grid; gap: 12px; width: 100%; align-items: start; }
+.share-list.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.share-list.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.share-list.n2 .pres-quote.share, .share-list.n3 .pres-quote.share { --floor: 0.6; padding: 14px 18px; }
+.share-item { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.share-item figcaption { font-family: var(--font-read); font-size: clamp(12px, 1.4vw, 18px); color: var(--st-soft); }
+@media (max-width: 760px) {
+  .share-list.n2, .share-list.n3 { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .share-list.n2 .pres-quote.share, .share-list.n3 .pres-quote.share { --floor: 0.85; padding: 10px 12px; }
+  .share-who { gap: 10px; margin-bottom: 8px; }
+}
 @media (max-width: 600px) { .pres-quote.share { padding: 12px 14px; border-width: 2px; } }
 .recap-nav button { width: 12px; height: 12px; padding: 0; border-radius: 50%; border: 1px solid var(--st-gold); background: transparent; cursor: pointer; }
 .recap-nav button.is-done { background: rgba(242, 201, 76, 0.45); }
@@ -1098,6 +1113,9 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 .review-picks li { padding: 8px 10px; border: 2px solid var(--line, #d7d2c4); border-radius: 8px; background: #fff; }
 .review-picks li.is-on { border-color: #d9a521; background: #fff8e1; }
 .review-picks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+/* 같은 작성자의 후기는 붙여 놓는다: 이어지는 줄은 위 줄에 붙이고 왼쪽에 띠 */
+.review-picks li.is-same { margin-top: -6px; margin-left: 14px; border-left: 5px solid #d9a521; }
+.review-pick-who { margin: 0 0 6px; font-size: 15px; }
 .review-pick-text { margin: 6px 0 0; font-size: 14px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .recap-admin-list { margin: 0; padding-left: 1.4em; display: grid; gap: 6px; }
 .recap-admin-list li img { height: 56px; margin-right: 6px; vertical-align: middle; border: 2px solid #fff; box-shadow: 0 0 0 1px #ccc; }

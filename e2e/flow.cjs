@@ -1109,8 +1109,11 @@ const step = (s) => console.log("▶", s);
   }
   // 황금 카드 추첨을 안 한 채 집계하면 알려 준다(이 흐름에서는 추첨하지 않는다 — 추첨은 gold.cjs)
   await panel(admin, "집계").getByText("2·3주차 황금 카드 추첨을 아직 안 했어요.", { exact: false }).waitFor();
-  // 소개할 후기 고르기(발표 화면에서 3등 다음에 이름 없이 한 편씩): 고르지 않으면 긴 후기부터 저절로 들어가고, 여기서는 한 편만 골라 저장한다
+  // 소개할 후기 고르기(발표 화면에서 3등 다음에, 쓴 사람 이름과 함께·같은 사람의 후기는 한 장면): 고르지 않으면 긴 후기부터 저절로 들어가고,
+  // 여기서는 같은 사람이 쓴 두 편(없으면 한 편)을 골라 저장한다
   let SHARE = "";
+  let SHARE_N = 1;
+  let SHARE_WHO = "";
   {
     const rp = panel(admin, "소개할 후기 고르기");
     await rp.getByText("아직 고르지 않았어요.", { exact: false }).waitFor();
@@ -1120,24 +1123,34 @@ const step = (s) => console.log("▶", s);
     assert.ok((await rp.locator("ul.review-picks li.is-on").count()) >= 1, "처음에는 긴 후기부터 골라져 있다");
     await rp.getByRole("button", { name: "모두 풀기" }).click();
     assert.equal(await rp.locator("ul.review-picks li.is-on").count(), 0);
-    SHARE = (await items.first().locator(".review-pick-text").innerText()).trim();
-    await items.first().locator("input[type=checkbox]").check();
-    await rp.getByRole("button", { name: "고른 1편 저장" }).click();
-    await rp.getByText("1편을 저장했어요. 집계(다시 집계)하면 발표 화면에 들어가요.").waitFor();
-    await rp.getByText("1편을 골라 저장해 두었어요.").waitFor();
-    assert.deepEqual(fields(await readDoc("meta/reviewShow")).ids.length, 1);
-    console.log(`  소개할 후기 고르기: 후보 ${await items.count()}편 중 한 편 저장("${SHARE.slice(0, 16)}…")`);
+    // 목록에 쓴 사람 이름이 보이고, 같은 사람의 후기는 붙어 있다(이어지는 줄 = li.is-same)
+    const kinds = await items.evaluateAll((els) => els.map((el) => el.classList.contains("is-same")));
+    const at = kinds.indexOf(true); // 같은 사람의 둘째 후기
+    const first = at > 0 ? at - 1 : 0;
+    SHARE_N = at > 0 ? 2 : 1;
+    SHARE_WHO = (await items.nth(first).locator(".review-pick-who b").innerText()).trim();
+    assert.match(SHARE_WHO, /^.+ 님$/, "목록에 쓴 사람 이름이 보인다");
+    SHARE = (await items.nth(first).locator(".review-pick-text").innerText()).trim();
+    await items.nth(first).locator("input[type=checkbox]").check();
+    if (at > 0) await items.nth(at).locator("input[type=checkbox]").check();
+    await rp.getByTestId("share-scenes").getByText(`고른 후기 ${SHARE_N} / 10편 · 발표 장면 1개: 1) ${SHARE_WHO}${SHARE_N > 1 ? "(2편)" : ""}`, { exact: false }).waitFor();
+    await rp.getByRole("button", { name: `고른 ${SHARE_N}편 저장` }).click();
+    await rp.getByText(`${SHARE_N}편을 저장했어요. 집계(다시 집계)하면 발표 화면에 들어가요.`).waitFor();
+    await rp.getByText(`${SHARE_N}편을 골라 저장해 두었어요.`).waitFor();
+    assert.deepEqual(fields(await readDoc("meta/reviewShow")).ids.length, SHARE_N);
+    console.log(`  소개할 후기 고르기: 후보 ${await items.count()}편 중 ${SHARE_WHO}의 ${SHARE_N}편 저장("${SHARE.slice(0, 16)}…") → 발표 장면 1개`);
   }
   await admin.getByRole("button", { name: "집계하기" }).click();
   await admin.getByText(/^응모권 상위/).waitFor();
   const scoreText = (await panel(admin, "집계").locator("ul.plain").first().innerText()).replace(/\n/g, " / ");
   {
-    // 집계가 고른 후기를 결과에 옮긴다: 글·주차·공감 수만(받는 사람·코드 없음)
+    // 집계가 고른 후기를 결과에 옮긴다: 글·주차·공감 수·쓴 사람(코드·글 번호 없음). 같은 사람의 후기는 한 장면
     const show = fields(await readDoc("results/public")).reviewShow;
-    assert.equal(show.length, 1);
-    assert.equal(show[0].review.trim(), SHARE);
-    assert.deepEqual(Object.keys(show[0]).sort(), ["likes", "review", "slot"], "소개하는 후기에는 이름·코드가 없다");
-    assert.match(scoreText, /소개하고 싶은 후기\(3등 다음 장면, 이름 없이\): 1편/);
+    assert.equal(show.length, SHARE_N);
+    assert.ok(show.some((x) => x.review.trim() === SHARE));
+    for (const x of show) assert.deepEqual(Object.keys(x).sort(), ["likes", "pid", "review", "slot"], "소개하는 후기에는 쓴 사람만 더 들어간다(코드 없음)");
+    assert.equal(new Set(show.map((x) => x.pid)).size, 1);
+    assert.match(scoreText, new RegExp(`소개하고 싶은 후기\\(3등 다음 장면, 쓴 사람 이름과 함께\\): ${SHARE_N}편 · 장면 1개 — ${SHARE_WHO}`));
   }
   assert.match(scoreText, /송년회 칭호: 🏆 도전왕 .* · ✨ 황금손 .* · 💌 쪽지 장인 .* · 🫥 투명 마니또 /);
   assert.match(scoreText, /황금 카드 커피 쿠폰: 2주차 추첨 전 · 3주차 추첨 전/);
@@ -1351,10 +1364,13 @@ const step = (s) => console.log("▶", s);
     await pres.getByText("수상자 없음 (공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)").waitFor();
   }
   await phoneBecomes(shownCount, "3등 발표");
-  // 소개하고 싶은 후기(운영 화면에서 고른 한 편): 3등 다음, 이름 없이
+  // 소개하고 싶은 후기(운영 화면에서 고른 것): 3등 다음, 쓴 사람 이름과 함께 한 장면(같은 사람의 후기는 묶어서)
   await next(); await pres.getByText("소개하고 싶은 후기 1 / 1").waitFor();
   await pres.getByText(SHARE.slice(0, 20)).first().waitFor();
-  await pres.getByText(/익명 피드 · \d주차 미션 후기/).waitFor();
+  await pres.locator(".share-name", { hasText: SHARE_WHO }).waitFor();
+  assert.equal(await pres.locator(".share-item").count(), SHARE_N);
+  await pres.getByText(SHARE_N > 1 ? "정성스러운 후기를 2편이나 써 주셨어요" : "정성스러운 후기를 써 주셨어요", { exact: true }).waitFor();
+  await pres.getByText(/\d주차 미션 후기/).first().waitFor();
 
   // 4등(종이): 이미 상을 받은 사람이 뽑히면 거부(다시 뽑기), 남은 사람을 차례로 입력, 잘못 넣은 이름은 ✕로 지운다
   await next(); await pres.locator(".pres-title", { hasText: "4등 응모권 추첨" }).waitFor();

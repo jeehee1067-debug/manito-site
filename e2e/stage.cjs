@@ -96,12 +96,24 @@ const PARTS = ["가파트", "나파트", "다파트"];
     { code: "AAAA", review: "매주 책상에 놓인 간식과 쪽지 덕분에 3주가 정말 즐거웠어요. 누군지 너무 궁금했는데 드디어!", receiverPid: P(6), likes: 14 },
     { code: "BBBB", review: "실황 중계 쪽지 읽고 사무실에서 혼자 웃었어요. 고마워요!", receiverPid: P(9), likes: 11 },
   ];
-  // 소개하고 싶은 후기(3등 다음 장면, 이름 없이): 짧은 글·보통 글·한도(500자)에 가까운 긴 글이 모두 한 장에 들어가는지 본다
+  // 소개하고 싶은 후기(3등 다음 장면, 쓴 사람 이름과 함께): 같은 사람이 쓴 두 편은 한 장면에 묶이고, 한도(500자)에 가까운 긴 글과
+  // 작성자가 없는 줄(예전 집계 모양 — 이름 없이 한 편에 한 장면)도 한 장에 들어가는지 본다
   const LONG = "첫 주에는 책상 위에 귤 하나와 쪽지가 놓여 있었어요. 누가 두고 갔는지 한참 두리번거렸는데 아무도 눈을 안 마주치더라고요. ";
   const reviewShow = [
-    { slot: 1, likes: 3, review: "쪽지 한 장에 하루가 달라졌어요. 고마워요, 마니또!" },
-    { slot: 2, likes: 7, review: LONG + "둘째 주에는 방탈출 쪽지를 풀다가 점심시간이 다 갔고, 마지막 답이 제 자리 서랍 손잡이에 붙어 있어서 혼자 웃었습니다. 준비하느라 얼마나 애썼을지 생각하니 마음이 따뜻해졌어요." },
-    { slot: 3, likes: 5, review: (LONG.repeat(6) + "3주 동안 매일 출근이 기다려졌어요. 정말 고마웠습니다!").slice(0, 500) },
+    { slot: 1, likes: 3, pid: P(14), review: "쪽지 한 장에 하루가 달라졌어요. 고마워요, 마니또!" },
+    { slot: 2, likes: 7, pid: P(14), review: LONG + "둘째 주에는 방탈출 쪽지를 풀다가 점심시간이 다 갔고, 마지막 답이 제 자리 서랍 손잡이에 붙어 있어서 혼자 웃었습니다. 준비하느라 얼마나 애썼을지 생각하니 마음이 따뜻해졌어요." },
+    { slot: 3, likes: 5, pid: P(17), review: (LONG.repeat(6) + "3주 동안 매일 출근이 기다려졌어요. 정말 고마웠습니다!").slice(0, 500) },
+    { slot: 2, likes: 2, review: "간식 꾸러미에 붙은 손글씨 메모를 아직도 모니터에 붙여 두었어요." },
+    // 한 사람이 3주 모두 길게 쓴 경우(합쳐 약 700자): 넓은 화면은 세 칸으로 한 장에, 좁은 화면은 아래로 이어져 넘치면 밀어서 본다
+    { slot: 1, likes: 4, pid: P(19), review: (LONG.repeat(5) + "정말 고마웠어요!").slice(0, 360) },
+    { slot: 2, likes: 6, pid: P(19), review: (LONG.repeat(3) + "덕분에 한 주가 즐거웠습니다.").slice(0, 200) },
+    { slot: 3, likes: 1, pid: P(19), review: (LONG.repeat(2) + "끝까지 챙겨 주셔서 고맙습니다.").slice(0, 140) },
+  ];
+  const shareScenes = [
+    { name: NAMES[13], rows: [reviewShow[0], reviewShow[1]] },
+    { name: NAMES[16], rows: [reviewShow[2]] },
+    { name: null, rows: [reviewShow[3]] },
+    { name: NAMES[18], rows: [reviewShow[4], reviewShow[5], reviewShow[6]], scroll: true },
   ];
   const titleOf = (key, winners, value = 0) => ({ ...T.TITLES.find((t) => t.key === key), winners, value });
   const titles = [
@@ -228,11 +240,12 @@ const PARTS = ["가파트", "나파트", "다파트"];
   // 휴대폰 "발표 따라 보기"(큰 화면이 없어 참여자는 이것으로 본다): 발표 화면과 같은 장면, 넘기는 단추·입력 칸 없음
   const live = (page) => page.locator(".presenter.is-viewer");
   let liveShots = 0;
-  const liveSnap = async (label, wait = 1800) => {
+  // scroll: 넘치면 밀어서 보는 장면(같은 사람의 후기 여러 편을 좁은 화면에서 아래로 이어 놓은 것)은 넘쳐도 실패로 치지 않고 적기만 한다
+  const liveSnap = async (label, wait = 1800, { scroll = false } = {}) => {
     await phoneA.waitForTimeout(wait);
     const [sh, ch] = await live(phoneA).evaluate((el) => { const st = el.querySelector(".pres-stage"); return [st.scrollHeight, st.clientHeight]; });
     if (sh > ch + 1) {
-      if (process.env.STAGE_SOFT) console.log(`  [따라 보기 넘침] ${label}: 내용 ${sh}px, 화면 ${ch}px`);
+      if (process.env.STAGE_SOFT || scroll) console.log(`  [따라 보기 넘침] ${label}: 내용 ${sh}px, 화면 ${ch}px`);
       else assert.fail(`따라 보기 ${label}: 한 장에 들어간다 — 내용 ${sh}px, 화면 ${ch}px`);
     }
     assert.equal(await live(phoneA).locator("input, .name-input").count(), 0, `따라 보기 ${label}: 입력 칸이 없다`);
@@ -404,19 +417,33 @@ const PARTS = ["가파트", "나파트", "다파트"];
     if (k === 0) await fx("review-burst", 1650);
     await snap(`best-review-${k}`);
   }
-  for (let k = 0; k < reviewShow.length; k++) { // 소개하고 싶은 후기: 한 편에 한 장면, 이름 없이
+  for (let k = 0; k < shareScenes.length; k++) { // 소개하고 싶은 후기: 쓴 사람마다 한 장면(이름과 함께, 같은 사람의 후기는 묶어서)
+    const sc = shareScenes[k];
     await next();
-    await pres.getByText(`소개하고 싶은 후기 ${k + 1} / ${reviewShow.length}`).waitFor();
-    await pres.getByText(reviewShow[k].review.slice(0, 20)).first().waitFor();
-    await pres.getByText(`익명 피드 · ${reviewShow[k].slot}주차 미션 후기 · ♥ ${reviewShow[k].likes}`).waitFor();
+    await pres.getByText(`소개하고 싶은 후기 ${k + 1} / ${shareScenes.length}`).waitFor();
+    assert.equal(await pres.locator(".share-item").count(), sc.rows.length, "한 장면에 그 사람의 후기가 모두 있다");
+    for (const rv of sc.rows) {
+      await pres.getByText(rv.review.slice(-12)).first().waitFor();
+      await pres.getByText(`${sc.name ? "" : "익명 피드 · "}${rv.slot}주차 미션 후기 · ♥ ${rv.likes}`, { exact: true }).waitFor();
+    }
     const said = await pres.locator(".pres-stage").innerText();
-    for (const n of NAMES) assert.ok(!said.includes(n), "소개하는 후기 장면에 이름이 없다");
+    if (sc.name) {
+      await pres.locator(".share-name", { hasText: `${sc.name} 님` }).waitFor();
+      await pres.getByText(sc.rows.length > 1 ? `정성스러운 후기를 ${sc.rows.length}편이나 써 주셨어요` : "정성스러운 후기를 써 주셨어요", { exact: true }).waitFor();
+      for (const n of NAMES) assert.ok(n === sc.name || !said.includes(n), "쓴 사람 말고 다른 이름은 없다");
+    } else {
+      assert.equal(await pres.locator(".share-name").count(), 0);
+      for (const n of NAMES) assert.ok(!said.includes(n), "작성자가 없는 줄(예전 집계)은 이름 없이");
+    }
     await snap(`share-${k}`);
-    await live(phoneA).getByText(`소개하고 싶은 후기 ${k + 1} / ${reviewShow.length}`).waitFor({ timeout: 8000 });
-    await liveSnap(`share-${k}`, 300);
+    await live(phoneA).getByText(`소개하고 싶은 후기 ${k + 1} / ${shareScenes.length}`).waitFor({ timeout: 8000 });
+    if (sc.name) await live(phoneA).locator(".share-name", { hasText: `${sc.name} 님` }).waitFor();
+    await liveSnap(`share-${k}`, 300, { scroll: Boolean(sc.scroll) });
   }
   // 결과 탭 목록에도 "소개한 후기"와 "결산 영상 다시 보기"(숫자와 사진)
   await H.panel(phoneB, "소개한 후기").getByText("3주 동안 매일 출근이 기다려졌어요").waitFor({ timeout: 8000 });
+  await H.panel(phoneB, "소개한 후기").getByText(`${NAMES[13]} 님 · 1주차 후기 · ♥ 3`).waitFor();
+  await H.panel(phoneB, "소개한 후기").getByText("익명 피드 · 2주차 후기 · ♥ 2").waitFor();
   await phoneShot("2b-share");
   await H.panel(phoneB, "3주 결산 영상").getByRole("button", { name: "▶ 결산 영상 다시 보기" }).click();
   await live(phoneB).locator(".recap[data-frame=open]").waitFor();
