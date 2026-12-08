@@ -74,7 +74,10 @@ export function buildSlides(r, nameOf) {
   // 장면 수는 진행 중에 바뀌면 안 된다(results/public.step이 장면 번호라서): 2등은 항상 정해진 인원만큼, 겹친 자리 장면은 항상 둔다.
   add(5, { id: "sec5", type: "section" }, { id: "drawGo", type: "drawGo" });
   for (let k = PRIZES.bestManito.count - 1; k >= 0; k--) add(5, { id: `best${k}`, type: "best", rank: k });
-  if ((r.reviewRank || []).length > 0 || r.bestReview) add(5, { id: "bestReview", type: "bestReview" });
+  // 3등도 한 명씩(아래 순위부터). 공감을 받은 후기가 있을 때만, 자리 수만큼 장면을 둔다(받을 사람이 모자라면 그 장면은 "수상자 없음")
+  if ((r.reviewRank || []).length > 0 || r.bestReview) {
+    for (let k = PRIZES.bestReview.count - 1; k >= 0; k--) add(5, { id: `bestReview${k}`, type: "bestReview", rank: k });
+  }
   [...PAPER_TIERS, PRIZES.grand].forEach((d) => add(5, { id: `draw_${d.key}`, type: "paper", prize: d }));
   add(5, { id: "refill", type: "refill" });
   add(5, { id: `draw_${ONLINE_PRIZE.key}`, type: "online", prize: ONLINE_PRIZE });

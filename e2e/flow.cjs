@@ -275,11 +275,16 @@ const step = (s) => console.log("▶", s);
     await panel(page, "상품과 추첨").getByText("한 사람은 하나만 받아요.").waitFor();
     await panel(page, "상품과 추첨").getByText("각자 응모권 수만큼 자기 이름 종이를 통에 넣고 직접 뽑아요").waitFor();
     {
-      // 금액·인원은 1등만 알린다: 나머지 상은 "추후 공지"
+      // 1~6등의 금액·인원을 모두 알린다(사용자가 확정해 공개, 12/8): "추후 공지"가 없다
       const prizeRows = (await panel(page, "상품과 추첨").locator(".rules-table tr").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
       assert.match(prizeRows[0], /^1등 대추첨 1명, 50만원 상품권 /);
-      assert.equal(prizeRows.filter((t) => t.includes("추후 공지")).length, 5, prizeRows.join(" | "));
-      assert.equal(await panel(page, "상품과 추첨").getByText(/10만원|5만원|1만원|커피 쿠폰/).count(), 0, "2~6등의 금액은 아직 보이지 않는다");
+      assert.match(prizeRows[1], /^2등 베스트 마니또 2명, 10만원권 /);
+      assert.match(prizeRows[2], /^3등 베스트 후기상 2명, 5만원권 /);
+      assert.match(prizeRows[3], /^4등 응모권 추첨 3명, 와인 /);
+      assert.match(prizeRows[4], /^5등 응모권 추첨 6명, 3만원권 /);
+      assert.match(prizeRows[5], /^6등 응모권 추첨 15명, 1만원 커피 쿠폰 /);
+      assert.equal(await panel(page, "상품과 추첨").getByText("추후 공지").count(), 0, "추후 공지인 상이 없다");
+      await panel(page, "단서와 최종 지목").getByText("최종 지목은 12/9(수) 10:00까지").waitFor();
       assert.equal(await shown(page).getByText("사이트 관리 계정").count(), 0, "사이트 관리 계정 설명은 지웠다");
     }
     assert.equal(await shown(page).getByText("투표").count(), 0, "규칙 탭에 '투표' 글자 없음(투표는 없앰)");
@@ -1164,7 +1169,7 @@ const step = (s) => console.log("▶", s);
   console.log("  ", scoreText);
   // 3등 베스트 후기상은 운영자가 고르지 않는다: 공감을 가장 많이 받은 후기(자기 공감 제외)
   assert.equal(await panel(admin, "베스트 후기상 고르기").count(), 0, "운영자가 후기를 고르는 칸이 없다");
-  assert.match(scoreText, /3등 베스트 후기상: 가나 \(♥ 1, 당사자 공감 제외\)/, "공감 3개 중 글쓴이와 그 미션의 마니또가 누른 2개는 뺀다");
+  assert.match(scoreText, /3등 베스트 후기상\(2명\) 후보, 공감 많은 순: 가나 \(♥ 1, 당사자 공감 제외\)/, "공감 3개 중 글쓴이와 그 미션의 마니또가 누른 2개는 뺀다");
   await advance(admin, "공개");
   step("송년회 발표 화면: 넘긴 장면까지만 참여자 결과 탭에 열린다, 짝은 원을 따라 공개, 추첨도 발표 화면에서");
   for (const p of PEOPLE) await tab(users[p.name], "결과");
@@ -1286,28 +1291,31 @@ const step = (s) => console.log("▶", s);
   assert.equal(await pres.getByRole("button", { name: "🎁 시상 시작" }).count(), 0, "시작한 뒤에는 숫자를 바꿀 수 없다");
   assert.equal(await pres.getByRole("button", { name: "숫자 정하기" }).count(), 0, "시작한 뒤에는 숫자를 바꿀 수 없다");
   await shot(admin, "pres-draw-go");
-  const before = S.resolvePrizes({ ...(await prizeIn()), withGrand: false }); // 1등을 뽑기 전: 2등 = 응모권 최다 3명, 3등 = 그 3명을 뺀 공감 1위
+  const before = S.resolvePrizes({ ...(await prizeIn()), withGrand: false }); // 1등을 뽑기 전: 2등 = 응모권 최다 2명, 3등 = 그 2명을 뺀 공감 많은 순(공감 받은 후기는 가나의 것 하나)
   assert.equal(before.seed, SEED);
-  console.log(`  숫자 ${SEED} → 2등 [${names(before.best).join(", ")}], 3등 ${before.review ? nameByPid[before.review.receiverPid] : "없음(공감 1위가 2등 수상자)"}`);
+  console.log(`  숫자 ${SEED} → 2등 [${names(before.best).join(", ")}], 3등 ${before.reviews[0] ? nameByPid[before.reviews[0].receiverPid] : "없음(공감 1위가 2등 수상자)"}`);
   await gPrize.getByText(`사이트 추첨 숫자: ${SEED}`).waitFor();
   assert.equal(await phoneWinners(), 0, "발표 전에는 참여자 화면에 수상자가 없다");
   assert.equal(await gPrize.getByText("발표 전", { exact: true }).count(), 6, "1~6등 모두 발표 전");
 
-  // 2등: 한 명씩(3번째 → 1번째)
+  // 2등: 한 명씩(2번째 → 1번째)
   let shownCount = 0;
-  for (const rank of [2, 1, 0]) {
-    await next(); await pres.getByText("2등 베스트 마니또 · 각 10만원").waitFor();
+  for (const rank of [1, 0]) {
+    await next(); await pres.getByText("2등 베스트 마니또 · 10만원권").waitFor();
     assert.equal(await phoneWinners(), shownCount, "2등: 무대에서 뜸 들이는 동안 휴대폰에는 아직 안 보인다");
     const pid = before.best[rank];
     if (pid) { await pres.locator(".pres-title", { hasText: nameByPid[pid] }).waitFor(); shownCount += 1; if (rank === 0) { await admin.waitForTimeout(1200); await shot(admin, "pres-best"); } }
     else await pres.getByText("수상자 없음").waitFor();
-    await phoneBecomes(shownCount, `2등 ${3 - rank}번째까지 발표: 참여자 화면에 ${shownCount}명`);
+    await phoneBecomes(shownCount, `2등 ${2 - rank}번째까지 발표: 참여자 화면에 ${shownCount}명`);
   }
-  // 3등: 2등 수상자를 뺀 공감 1위 후기(가나의 후기가 유일하게 공감을 받았다)
-  await next(); await pres.getByText(/3등 베스트 후기상/).waitFor();
-  if (before.review) {
-    assert.equal(nameByPid[before.review.receiverPid], "가나");
-    await pres.getByText("가장 많은 공감을 받은 후기 ♥ 1").waitFor();
+  // 3등(2명, 한 명씩 — 2번째 → 1번째): 2등 수상자를 뺀 공감 많은 순 후기. 가나의 후기가 유일하게 공감을 받아서 2번째 자리는 늘 비어 있다
+  await next(); await pres.getByText("3등 베스트 후기상 · 5만원권").waitFor();
+  await pres.getByText(before.reviews[0] ? "이 자리는 수상자 없음 (공감을 받은 후기를 쓴 다른 사람이 없어요)" : "수상자 없음 (공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)").waitFor();
+  await next(); await pres.getByText("3등 베스트 후기상 · 5만원권").waitFor();
+  assert.ok(before.reviews.length <= 1);
+  if (before.reviews[0]) {
+    assert.equal(nameByPid[before.reviews[0].receiverPid], "가나");
+    await pres.getByText("공감을 많이 받은 후기 · 2명 중 1번째 ♥ 1").waitFor();
     await pres.locator(".pres-title", { hasText: "가나" }).waitFor();
     shownCount += 1;
   } else {
@@ -1322,7 +1330,8 @@ const step = (s) => console.log("▶", s);
   await enter(nameByPid[before.best[0]]);
   await pres.getByText("이미 2등 수상자예요. 한 사람은 하나만 받으니 종이를 다시 뽑아 주세요.").waitFor();
   const freeNames = names(Object.keys(before.tickets ? {} : {}).length ? [] : Object.entries((await prizeIn()).tickets).filter(([pid, n]) => n > 0 && !before.taken.has(pid)).map(([pid]) => pid));
-  assert.ok(freeNames.length >= 1 && freeNames.length <= 4, `아직 상이 없는 사람 ${freeNames.length}명(6명 중 2등 3명${before.review ? ", 3등 1명" : ""} 제외)`);
+  assert.ok(freeNames.length >= 3 && freeNames.length <= 4, `아직 상이 없는 사람 ${freeNames.length}명(6명 중 2등 2명${before.reviews[0] ? ", 3등 1명" : ""} 제외)`);
+  const t4Names = freeNames.slice(0, 3), t5Names = freeNames.slice(3); // 4등은 3자리, 남는 사람(있으면 1명)은 5등
   assert.ok(await nextBtn.isDisabled(), "뽑을 사람이 남아 있으면 다음으로 넘어가지 않는다");
   await enter(freeNames[0]);
   await pres.locator(".pres-person b", { hasText: freeNames[0] }).waitFor();
@@ -1330,17 +1339,19 @@ const step = (s) => console.log("▶", s);
   await pres.getByText(/이미 입력한 이름이에요|이미 4등 수상자예요/).waitFor(); // 같은 사람의 종이가 또 나오면 다시 뽑는다
   await pres.locator(".name-x").first().click(); // 잘못 입력했을 때: 지우고 다시
   await pres.locator(".pres-person").first().waitFor({ state: "detached" });
-  for (const n of freeNames) { await enter(n); await pres.locator(".pres-person b", { hasText: n }).waitFor(); }
-  assert.deepEqual((await presNames()).sort(), [...freeNames].sort());
-  shownCount += freeNames.length;
+  for (const n of t4Names) { await enter(n); await pres.locator(".pres-person b", { hasText: n }).waitFor(); }
+  assert.deepEqual((await presNames()).sort(), [...t4Names].sort());
+  shownCount += t4Names.length;
   await phoneBecomes(shownCount, "4등: 입력한 이름이 참여자 화면에도 바로 보인다");
-  assert.equal(await pres.locator(".name-input").count(), 0, "더 뽑을 사람이 없으면 입력 칸이 사라진다");
+  assert.equal(await pres.locator(".name-input").count(), 0, "자리를 다 채우면 입력 칸이 사라진다");
   assert.ok(await nextBtn.isEnabled());
   await shot(admin, "pres-t4");
-  // 5등(종이): 응모권이 있는 6명이 모두 상을 받아 더 뽑을 사람이 없다
+  // 5등(종이): 아직 상이 없는 사람이 남아 있으면(3등이 없을 때 1명) 그 사람까지, 없으면 입력 칸이 없다
   await next(); await pres.locator(".pres-title", { hasText: "5등 응모권 추첨" }).waitFor();
-  assert.equal(await pres.locator(".name-input").count(), 0);
-  assert.equal(await pres.locator(".pres-person").count(), 0);
+  for (const n of t5Names) { await enter(n); await pres.locator(".pres-person b", { hasText: n }).waitFor(); }
+  shownCount += t5Names.length;
+  assert.equal(await pres.locator(".name-input").count(), 0, "응모권이 있는 6명이 모두 상을 받아 더 뽑을 사람이 없다");
+  assert.equal(await pres.locator(".pres-person").count(), t5Names.length);
   // 1등(종이): 이미 2등인 사람이 뽑혀도 1등이다 → 그 사람은 1등만 받고 2등 자리는 다음 순위가 받는다
   await next(); await pres.locator(".pres-title", { hasText: "1등 대추첨" }).waitFor();
   assert.ok(await nextBtn.isDisabled(), "1등을 입력하기 전에는 넘어가지 않는다");
@@ -1360,10 +1371,10 @@ const step = (s) => console.log("▶", s);
   assert.equal(after.open.t4 + after.open.t5, 0, "6명이 모두 상을 받아 더 뽑을 사람이 없다");
   assert.ok(await nextBtn.isEnabled());
   await shot(admin, "pres-refill");
-  const finalWinners = [...after.grand, ...after.best, ...(after.review ? [after.review.receiverPid] : []), ...after.t4, ...after.t5];
+  const finalWinners = [...after.grand, ...after.best, ...after.reviews.map((x) => x.receiverPid), ...after.t4, ...after.t5];
   assert.equal(new Set(finalWinners).size, finalWinners.length, "한 사람은 하나만");
   await phoneBecomes(finalWinners.length, "겹친 자리 정리 뒤 참여자 화면: 한 사람이 한 번씩만 나온다");
-  console.log(`  1등 ${grandName}(2등이었음) → 2등 [${names(after.best).join(", ")}](${nameByPid[promoted]} 올라옴), 3등 ${after.review ? nameByPid[after.review.receiverPid] : "없음"}, 4등 [${names(after.t4).join(", ")}], 5등 [${names(after.t5).join(", ")}]`);
+  console.log(`  1등 ${grandName}(2등이었음) → 2등 [${names(after.best).join(", ")}](${nameByPid[promoted]} 올라옴), 3등 ${after.reviews[0] ? nameByPid[after.reviews[0].receiverPid] : "없음"}, 4등 [${names(after.t4).join(", ")}], 5등 [${names(after.t5).join(", ")}]`);
   // 6등(사이트 추첨): 1~5등을 받은 사람을 빼고 뽑는다. 6명이 모두 받았으므로 당첨자가 없다
   await next(); await pres.locator(".pres-title", { hasText: "6등 응모권 추첨" }).waitFor();
   await pres.getByRole("button", { name: "6등 추첨하기" }).click();
@@ -1376,7 +1387,7 @@ const step = (s) => console.log("▶", s);
   else { await pres.getByText("명이 뽑혔어요!").waitFor({ timeout: 8000 }); assert.deepEqual((await presNames()).sort(), names(want6).sort()); }
   const draws = (await prizeIn()).draws;
   assert.deepEqual(draws.t6.winners, want6);
-  assert.deepEqual(Object.keys(draws).sort(), ["grand", "seed", "t4", "t6"], "저장하는 것: 숫자, 종이로 뽑힌 이름(1·4등), 6등. 2·3등은 저장하지 않는다(계산한다)");
+  assert.deepEqual(Object.keys(draws).sort(), ["grand", "seed", "t4", ...(t5Names.length ? ["t5"] : []), "t6"], "저장하는 것: 숫자, 종이로 뽑힌 이름(1·4·5등), 6등. 2·3등은 저장하지 않는다(계산한다)");
   await next(); await pres.getByText("모두 수고하셨어요!").waitFor();
   await pres.getByRole("button", { name: "닫기" }).click();
   const stepNow = fields(await readDoc("results/public")).step;
@@ -1386,7 +1397,7 @@ const step = (s) => console.log("▶", s);
     // 참여자 화면: 내가 받은 상 안내, 6등 추첨 검증
     const g = users["가나"];
     await tab(g, "결과");
-    const mine = S.PRIZE_ORDER.find((pz) => (pz.key === "review" ? after.review?.receiverPid === pidOf["가나"] : (after[pz.key] || []).includes(pidOf["가나"])));
+    const mine = S.PRIZE_ORDER.find((pz) => (pz.key === "review" ? after.reviews.some((x) => x.receiverPid === pidOf["가나"]) : (after[pz.key] || []).includes(pidOf["가나"])));
     await gPrize.getByText(`축하해요! 가나님은 ${mine.label}에 뽑혔어요.`).waitFor();
     await gPrize.getByRole("button", { name: "6등 추첨 검증" }).click();
     await gPrize.getByText("6등 응모권 추첨: 추첨 숫자와 응모권 수로 다시 계산한 결과와 같아요").waitFor();
@@ -1460,14 +1471,14 @@ const step = (s) => console.log("▶", s);
   }
   assert.ok(allOk, "응모권이 손계산과 다름");
   {
-    // 시상 결과를 손계산한 응모권으로 확인: 2등은 (1등을 뺀) 응모권 최다 3명, 응모권 0장은 없음
+    // 시상 결과를 손계산한 응모권으로 확인: 2등은 (1등을 뺀) 응모권 최다 2명, 응모권 0장은 없음
     const totals = Object.fromEntries(PEOPLE.map((p) => [p.name, wantTotals[p.name]]));
     assert.ok(names(finalWinners).every((n) => totals[n] > 0), "응모권 0장은 상을 받지 않는다");
     const sortedAll = PEOPLE.map((p) => totals[p.name]).filter((n) => n > 0).sort((a, b) => b - a);
-    assert.deepEqual(names(before.best).map((n) => totals[n]), sortedAll.slice(0, 3), "2등(1등을 뽑기 전)은 응모권 최다 3명(많은 순)");
+    assert.deepEqual(names(before.best).map((n) => totals[n]), sortedAll.slice(0, 2), "2등(1등을 뽑기 전)은 응모권 최다 2명(많은 순)");
     const rest = PEOPLE.map((p) => p.name).filter((n) => n !== grandName && totals[n] > 0).map((n) => totals[n]).sort((a, b) => b - a);
-    assert.deepEqual(names(after.best).map((n) => totals[n]), rest.slice(0, 3), "1등이 2등 수상자였으면 그 사람을 뺀 응모권 최다 3명");
-    console.log(`  시상 손계산 확인: 2등 ${names(after.best).map((n) => `${n}(${totals[n]}장)`).join("·")} = 1등(${grandName} ${totals[grandName]}장)을 뺀 응모권 최다 3명, 상이 겹치는 사람 없음`);
+    assert.deepEqual(names(after.best).map((n) => totals[n]), rest.slice(0, 2), "1등이 2등 수상자였으면 그 사람을 뺀 응모권 최다 2명");
+    console.log(`  시상 손계산 확인: 2등 ${names(after.best).map((n) => `${n}(${totals[n]}장)`).join("·")} = 1등(${grandName} ${totals[grandName]}장)을 뺀 응모권 최다 2명, 상이 겹치는 사람 없음`);
   }
   {
     const page = users["가나"];

@@ -309,20 +309,29 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await pres.getByRole("button", { name: "🎁 시상 시작" }).click(); // 추첨 숫자는 사이트가 고른다
   await pres.getByText(/추첨 숫자 \d{6} · 다음 장면부터 시상합니다/).waitFor();
   await snap("draw-go-done");
-  for (let k = 0; k < 3; k++) {
+  const S = await import("../src/lib/scoring.js");
+  const [, P_BEST, P_REVIEW] = S.PRIZE_ORDER; // 1등, 2등, 3등, …
+  const BEST = P_BEST.count, REVIEWS = P_REVIEW.count;
+  for (let k = 0; k < BEST; k++) { // 2등: 한 명에 한 장면(아래 순위부터)
     await next();
+    await pres.getByText(`2등 베스트 마니또 · ${P_BEST.prize}`).first().waitFor();
     if (k === 0) { await fx("best-1-drum", 800); await fx("best-2-burst", 1250); }
     await snap(`best-${k}`);
     if (k === 0) await liveSnap("best-0", 300);
   }
-  await next(); await fx("review-burst", 1650); await snap("best-review");
+  for (let k = 0; k < REVIEWS; k++) { // 3등: 후기 한 편에 한 장면(아래 순위부터)
+    await next();
+    await pres.getByText(`${REVIEWS}명 중 ${REVIEWS - k}번째`).first().waitFor();
+    if (k === 0) await fx("review-burst", 1650);
+    await snap(`best-review-${k}`);
+  }
   const pick = async (name) => {
     await pres.locator(".name-input").first().fill(name);
     await pres.locator(".name-hits button", { hasText: name }).first().click();
     await pres.locator(".pres-person b", { hasText: name }).first().waitFor();
   };
-  const S = await import("../src/lib/scoring.js");
-  const taken = new Set(S.resolvePrizes({ ...(await H.prizeInput()), withGrand: false }).best.concat([P(9), P(6)]));
+  const taken = S.resolvePrizes({ ...(await H.prizeInput()), withGrand: false }).taken; // 2·3등을 받은 사람
+  assert.equal(taken.size, BEST + REVIEWS, "2등·3등이 모두 서로 다른 사람");
   const free = NAMES.filter((n) => !taken.has(pidOf[n]));
   await next(); await title("4등 응모권 추첨").waitFor();
   await snap("t4-empty");
@@ -342,16 +351,16 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await live(phoneA).locator(".pres-person b", { hasText: free[0] }).first().waitFor({ timeout: 8000 }); // 입력한 이름이 휴대폰에도 바로
   await pres.locator(".pres-person.is-new b", { hasText: free[0] }).waitFor(); // 방금 뽑힌 이름: 금빛 고리 + 폭죽
   await fx("t4-pick", 250);
-  for (const n of free.slice(1, 4)) await pick(n);
+  for (const n of free.slice(1, S.PAPER_TIERS[0].count)) await pick(n);
   await snap("t4-done");
   await liveSnap("t4-done", 300);
   await next(); await title("5등 응모권 추첨").waitFor();
   await admin.waitForTimeout(800); // 장면 번호가 저장된 뒤에 입력(같은 문서의 트랜잭션과 겹치면 다시 시도 경고가 남는다)
-  for (const n of free.slice(4, 11)) await pick(n);
+  for (const n of free.slice(S.PAPER_TIERS[0].count, S.PAPER_TIERS[0].count + S.PAPER_TIERS[1].count)) await pick(n);
   await snap("t5-done");
   await next(); await title("1등 대추첨").waitFor();
   await admin.waitForTimeout(800);
-  await pick(free[12]);
+  await pick(free[12]); // 아직 상이 없는 사람
   await pres.locator(".fx-layer .fx-rain i").first().waitFor({ state: "attached" }); // 1등: 색종이가 계속 내린다
   await fx("grand-burst", 450);
   await snap("grand");

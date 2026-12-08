@@ -46,7 +46,7 @@ export function resultRows(r, people = []) {
   give(res.grand, PRIZES.grand);
   if (res.seed != null) {
     give(res.best, PRIZES.bestManito);
-    if (res.review) give([res.review.receiverPid], PRIZES.bestReview);
+    give(res.reviews.map((x) => x.receiverPid), PRIZES.bestReview);
   }
   PAPER_TIERS.forEach((t) => give(res[t.key] || [], t));
   give(res.t6 || [], ONLINE_PRIZE);

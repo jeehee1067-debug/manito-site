@@ -770,70 +770,97 @@ test("사이트 추첨(6등): 현장 숫자와 응모권만으로 결과가 정�
   assert.equal(verifyOnline({ tickets: all, draws }), null, "아직 안 뽑았으면 검증할 것이 없다");
 });
 
-test("시상: 한 사람은 하나만. 2등은 응모권 최다, 3등은 2등 수상자를 뺀 공감 1위, 4·5등은 종이로 뽑힌 이름", () => {
-  // 54명: 응모권 1~16장 (p016·p032·p048이 16장, p015·p031·p047이 15장)
-  const tickets = Object.fromEntries(pids.map((pid, i) => [pid, (i % 16) + 1]));
-  const top3 = [pids[15], pids[31], pids[47]];
-  const reviews = [{ code: "A", review: "가", receiverPid: pids[15], likes: 9 }, { code: "B", review: "나", receiverPid: pids[1], likes: 5 }, { code: "C", review: "다", receiverPid: pids[2], likes: 3 }];
+test("시상: 한 사람은 하나만. 2등은 응모권 최다, 3등은 2등 수상자를 뺀 공감 많은 순(한 사람은 한 자리), 4·5등은 종이로 뽑힌 이름", () => {
+  const B = PRIZES.bestManito.count, RV = PRIZES.bestReview.count, T4 = PRIZES.tiers[0].count, T5 = PRIZES.tiers[1].count;
+  assert.deepEqual([B, RV, T4, T5, PRIZES.tiers[2].count, PRIZES.grand.count], [2, 2, 3, 6, 15, 1], "상품 인원(사용자가 정함, 12/8)");
+  // 54명: 응모권 1~54장(모두 다름). 가장 많은 B명이 2등
+  const tickets = Object.fromEntries(pids.map((pid, i) => [pid, i + 1]));
+  const topB = pids.slice(-B);
+  // 공감 순: 1위는 2등 수상자, 2·3위는 같은 사람(p002)의 후기 두 편, 그다음 p003, p004
+  const reviews = [{ code: "A", review: "가", receiverPid: topB[0], likes: 9 }, { code: "B", review: "나", receiverPid: pids[1], likes: 5 },
+    { code: "B2", review: "나2", receiverPid: pids[1], likes: 4 }, { code: "C", review: "다", receiverPid: pids[2], likes: 3 }, { code: "D", review: "라", receiverPid: pids[3], likes: 2 }];
   // 숫자를 넣기 전에는 2·3등이 정해지지 않는다
   const none = resolvePrizes({ tickets, reviews, draws: {} });
-  assert.deepEqual([none.seed, none.best, none.review], [null, [], null]);
-  // 숫자를 넣으면 2등(응모권 최다 3명)과 3등(2등 수상자를 뺀 공감 1위)이 정해진다
+  assert.deepEqual([none.seed, none.best, none.reviews], [null, [], []]);
+  // 숫자를 넣으면 2등(응모권 최다)과 3등(2등 수상자를 뺀 공감 많은 순)이 정해진다
   const a = resolvePrizes({ tickets, reviews, draws: { seed: "7" } });
-  assert.deepEqual([...a.best].sort(), [...top3].sort());
-  assert.equal(a.review.receiverPid, pids[1], "공감 1위(p016)는 2등 수상자라 다음 순위가 3등");
-  assert.deepEqual(a.open, { grand: 1, t4: PRIZES.tiers[0].count, t5: PRIZES.tiers[1].count });
+  assert.deepEqual([...a.best].sort(), [...topB].sort());
+  assert.deepEqual(a.reviews.map((x) => x.receiverPid), [pids[1], pids[2]], "공감 1위는 2등 수상자라 빠지고, 같은 사람의 두 번째 후기는 건너뛴다");
+  assert.equal(a.reviews[0].code, "B", "그 사람의 후기 중 공감이 더 많은 것으로 받는다");
+  assert.deepEqual(a.open, { grand: 1, t4: T4, t5: T5 });
   // 종이로 뽑힌 이름: 응모권이 없는 사람·중복·이미 받은 사람은 들어가지 않는다(다시 뽑아야 한다)
-  const t4 = [pids[5], pids[5], "nobody", top3[0], pids[6], pids[7], pids[8]];
-  const b = resolvePrizes({ tickets: { ...tickets, zero: 0 }, reviews, draws: { seed: "7", t4: { winners: [...t4, "zero"] }, t5: { winners: [pids[5], pids[9]] } } });
-  assert.deepEqual(b.t4, [pids[5], pids[6], pids[7], pids[8]]);
-  assert.deepEqual(b.dropped.t4, [top3[0]], "2등 수상자가 종이로 뽑히면 빠진다");
+  const t4names = pids.slice(5, 5 + T4);
+  const t4 = [t4names[0], t4names[0], "nobody", topB[0], pids[1], ...t4names.slice(1)];
+  const b = resolvePrizes({ tickets: { ...tickets, zero: 0 }, reviews, draws: { seed: "7", t4: { winners: [...t4, "zero"] }, t5: { winners: [t4names[0], pids[9]] } } });
+  assert.deepEqual(b.t4, t4names);
+  assert.deepEqual(b.dropped.t4, [topB[0], pids[1]], "2등·3등 수상자가 종이로 뽑히면 빠진다");
   assert.deepEqual(b.t5, [pids[9]], "4등을 받은 사람은 5등에 들어가지 않는다");
   assert.equal(b.open.t4, 0);
-  assert.equal(b.open.t5, PRIZES.tiers[1].count - 1);
-  const winners = [...b.grand, ...b.best, b.review.receiverPid, ...b.t4, ...b.t5];
+  assert.equal(b.open.t5, T5 - 1);
+  const winners = [...b.grand, ...b.best, ...b.reviews.map((x) => x.receiverPid), ...b.t4, ...b.t5];
   assert.equal(new Set(winners).size, winners.length, "상이 겹치는 사람 없음");
   assert.deepEqual([...b.taken].sort(), [...winners].sort());
+  // 공감을 받은 후기를 쓴 사람이 모자라면 3등은 있는 만큼만
+  assert.equal(resolvePrizes({ tickets, reviews: reviews.slice(0, 3), draws: { seed: "7" } }).reviews.length, 1);
   // 응모권 있는 사람이 모자라면 더 뽑을 자리도 그만큼만
   const few = resolvePrizes({ tickets: { a: 3, b: 2, c: 1, d: 1, zero: 0 }, draws: { seed: "5" } });
-  assert.deepEqual([few.best.length, few.open.t4, few.open.t5], [3, 1, 1]);
+  assert.deepEqual([few.best.length, few.open.t4, few.open.t5], [Math.min(B, 4), Math.min(T4, 4 - B), Math.min(T5, 4 - B)]);
 });
 
 test("시상: 1등은 겹쳐도 뽑고, 겹친 자리는 다시 채운다(2등은 다음 순위, 3등은 다음 후기, 4·5등은 다시 뽑기)", () => {
-  const tickets = Object.fromEntries(pids.map((pid, i) => [pid, (i % 16) + 1]));
-  const top3 = [pids[15], pids[31], pids[47]], next3 = [pids[14], pids[30], pids[46]]; // 16장 3명, 15장 3명
-  const reviews = [{ code: "A", review: "가", receiverPid: pids[1], likes: 9 }, { code: "B", review: "나", receiverPid: pids[2], likes: 5 }, { code: "C", review: "다", receiverPid: pids[3], likes: 3 }];
-  const paper = { t4: { winners: [pids[5], pids[6], pids[7], pids[8]] }, t5: { winners: pids.slice(20, 27) } };
+  const B = PRIZES.bestManito.count, T4 = PRIZES.tiers[0].count, T5 = PRIZES.tiers[1].count;
+  const tickets = Object.fromEntries(pids.map((pid, i) => [pid, i + 1])); // 1~54장, 모두 다름
+  const topB = pids.slice(-B), nextOne = pids[pids.length - B - 1]; // 2등 수상자와 그다음 순위
+  const reviews = [{ code: "A", review: "가", receiverPid: pids[1], likes: 9 }, { code: "B", review: "나", receiverPid: pids[2], likes: 5 },
+    { code: "C", review: "다", receiverPid: pids[3], likes: 3 }, { code: "D", review: "라", receiverPid: pids[4], likes: 2 }];
+  const rv = (x) => x.reviews.map((v) => v.receiverPid);
+  const paper = { t4: { winners: pids.slice(5, 5 + T4) }, t5: { winners: pids.slice(20, 20 + T5) } };
   const view = (draws, withGrand = true) => resolvePrizes({ tickets, reviews, draws: { seed: "7", ...paper, ...draws }, withGrand });
   // ① 1등이 아무 상도 없던 사람: 그대로
   const plain = view({ grand: { winners: [pids[40]] } });
-  assert.deepEqual([plain.grand, [...plain.best].sort(), plain.review.receiverPid, plain.t4, plain.open.t4], [[pids[40]], [...top3].sort(), pids[1], paper.t4.winners, 0]);
-  // ② 1등이 2등 수상자: 1등만 받고, 2등은 다음 순위(15장 중 한 명)가 받는다
-  const g2 = view({ grand: { winners: [top3[0]] } });
-  assert.ok(!g2.best.includes(top3[0]) && g2.best.length === 3);
-  assert.ok(next3.includes(g2.best.find((pid) => !top3.includes(pid))), "다음 순위는 응모권 15장인 사람");
+  assert.deepEqual([plain.grand, [...plain.best].sort(), rv(plain), plain.t4, plain.open.t4], [[pids[40]], [...topB].sort(), [pids[1], pids[2]], paper.t4.winners, 0]);
+  // ② 1등이 2등 수상자: 1등만 받고, 2등은 다음 순위가 받는다
+  const g2 = view({ grand: { winners: [topB[0]] } });
+  assert.ok(!g2.best.includes(topB[0]) && g2.best.length === B);
+  assert.ok(g2.best.includes(nextOne), "다음 순위가 올라온다");
   // 1등을 뽑기 전 모습(발표 순서상 앞 장면)은 그대로 볼 수 있다
-  assert.deepEqual([...view({ grand: { winners: [top3[0]] } }, false).best].sort(), [...top3].sort());
-  assert.deepEqual(view({ grand: { winners: [top3[0]] } }, false).grand, []);
-  // ③ 1등이 3등 수상자: 다음으로 공감이 많은 후기가 3등
-  assert.equal(view({ grand: { winners: [pids[1]] } }).review.receiverPid, pids[2]);
+  assert.deepEqual([...view({ grand: { winners: [topB[0]] } }, false).best].sort(), [...topB].sort());
+  assert.deepEqual(view({ grand: { winners: [topB[0]] } }, false).grand, []);
+  // ③ 1등이 3등 수상자: 다음으로 공감이 많은 후기가 3등(다른 3등 수상자는 그대로)
+  assert.deepEqual(rv(view({ grand: { winners: [pids[1]] } })), [pids[2], pids[3]]);
+  assert.deepEqual(rv(view({ grand: { winners: [pids[2]] } })), [pids[1], pids[3]]);
+  assert.deepEqual(rv(view({ grand: { winners: [pids[2]] } }, false)), [pids[1], pids[2]], "1등을 뽑기 전 모습");
   // ④ 1등이 4등 수상자: 4등 한 자리가 비고(다시 뽑아야 함), 새로 뽑은 이름이 들어간다
   const g4 = view({ grand: { winners: [pids[5]] } });
-  assert.deepEqual([g4.t4, g4.dropped.t4, g4.open.t4], [[pids[6], pids[7], pids[8]], [pids[5]], 1]);
+  assert.deepEqual([g4.t4, g4.dropped.t4, g4.open.t4], [paper.t4.winners.slice(1), [pids[5]], 1]);
   const refilled = view({ grand: { winners: [pids[5]] }, t4: { winners: [...paper.t4.winners, pids[41]] } });
-  assert.deepEqual([refilled.t4, refilled.open.t4], [[pids[6], pids[7], pids[8], pids[41]], 0]);
+  assert.deepEqual([refilled.t4, refilled.open.t4], [[...paper.t4.winners.slice(1), pids[41]], 0]);
   assert.deepEqual(view({ grand: { winners: [pids[5]] }, t4: { winners: [...paper.t4.winners, pids[41]] } }, false).t4, paper.t4.winners, "1등을 뽑기 전 모습에는 다시 뽑은 이름이 없다");
   // ⑤ 2등 다음 순위가 이미 5등으로 뽑힌 사람이면: 더 큰 상(2등)으로 올라가고 5등 자리를 다시 뽑는다
-  const paper5 = { t5: { winners: [...next3, pids[20], pids[21], pids[22], pids[23]] } };
+  const paper5 = { t5: { winners: [nextOne, ...pids.slice(20, 20 + T5 - 1)] } };
   const before = view(paper5);
   assert.deepEqual(before.t5, paper5.t5.winners);
-  const after = view({ ...paper5, grand: { winners: [top3[0]] } });
-  const promoted = after.best.find((pid) => !top3.includes(pid));
-  assert.ok(next3.includes(promoted));
-  assert.ok(!after.t5.includes(promoted) && after.dropped.t5.includes(promoted) && after.open.t5 === 1, "올라간 사람의 5등 자리는 다시 뽑는다");
+  const after = view({ ...paper5, grand: { winners: [topB[0]] } });
+  assert.ok(after.best.includes(nextOne));
+  assert.ok(!after.t5.includes(nextOne) && after.dropped.t5.includes(nextOne) && after.open.t5 === 1, "올라간 사람의 5등 자리는 다시 뽑는다");
+  // ⑥ 3등 다음 후기의 주인이 이미 5등으로 뽑힌 사람이어도 같다: 3등으로 올라가고 5등 자리를 다시 뽑는다
+  const paper3 = { t5: { winners: [pids[3], ...pids.slice(20, 20 + T5 - 1)] } };
+  const after3 = view({ ...paper3, grand: { winners: [pids[1]] } });
+  assert.deepEqual(rv(after3), [pids[2], pids[3]]);
+  assert.ok(!after3.t5.includes(pids[3]) && after3.dropped.t5.includes(pids[3]) && after3.open.t5 === 1);
+  // ⑦ 응모권 있는 사람이 상보다 적을 때: 2등으로 올라간 사람의 4등 자리가 비어도, 남은 사람이 5등 수상자뿐이면 더 뽑으라고 하지 않는다
+  //    (그 사람은 "이미 5등 수상자"라 넣을 수 없어 발표 화면이 멈추던 경우)
+  const small = { a: 9, b: 8, c: 7, d: 6, e: 5, f: 4, g: 3 }; // 7명: 2등 a·b, 4등 c·d·e, 5등 f·g
+  const sv = (grand) => resolvePrizes({ tickets: small, draws: { seed: "1", t4: { winners: ["c", "d", "e"] }, t5: { winners: ["f", "g"] }, ...(grand ? { grand: { winners: [grand] } } : {}) } });
+  assert.deepEqual([sv().best, sv().t4, sv().t5, sv().open], [["a", "b"], ["c", "d", "e"], ["f", "g"], { grand: 1, t4: 0, t5: 0 }]);
+  const stuck = sv("a"); // 1등 a → 2등은 b·c, 4등 d·e(한 자리 빔), 5등 f·g. 아무 상도 없는 사람이 없다
+  assert.deepEqual([stuck.best, stuck.t4, stuck.t5], [["b", "c"], ["d", "e"], ["f", "g"]]);
+  assert.deepEqual(stuck.open, { grand: 0, t4: 0, t5: 0 }, "채울 사람이 없으면 기다리지 않는다");
+  // 아무 상도 없는 사람이 있으면 그만큼은 더 뽑는다
+  assert.equal(resolvePrizes({ tickets: { ...small, h: 1 }, draws: { seed: "1", t4: { winners: ["c", "d", "e"] }, t5: { winners: ["f", "g"] }, grand: { winners: ["a"] } } }).open.t4, 1);
   // 어느 경우에도 상이 겹치는 사람은 없다
-  for (const r of [plain, g2, g4, refilled, after]) {
-    const all = [...r.grand, ...r.best, r.review?.receiverPid, ...r.t4, ...r.t5].filter(Boolean);
+  for (const r of [plain, g2, g4, refilled, after, after3]) {
+    const all = [...r.grand, ...r.best, ...rv(r), ...r.t4, ...r.t5];
     assert.equal(new Set(all).size, all.length);
   }
 });
@@ -962,8 +989,8 @@ test("2등 동점: 응모권이 같으면 내 미션 후기가 받은 공감이 
   assert.deepEqual([...third].sort(), [pids[3], pids[4], pids[5]].sort());
   // 시상에도 같은 기준이 들어간다: 1등을 받은 사람을 뺀 공감 순
   const res = resolvePrizes({ tickets, tieBreak: tb, draws: { seed: "2026", grand: { winners: [pids[7]] } } });
-  assert.deepEqual(res.best, [pids[20], pids[33], pids[40]]);
-  assert.deepEqual(resolvePrizes({ tickets, tieBreak: tb, draws: { seed: "2026", grand: { winners: [pids[7]] } }, withGrand: false }).best, [pids[7], pids[20], pids[33]]);
+  assert.deepEqual(res.best, [pids[20], pids[33], pids[40]].slice(0, PRIZES.bestManito.count));
+  assert.deepEqual(resolvePrizes({ tickets, tieBreak: tb, draws: { seed: "2026", grand: { winners: [pids[7]] } }, withGrand: false }).best, [pids[7], pids[20], pids[33]].slice(0, PRIZES.bestManito.count));
 });
 
 test("3등 후보 순서: 공감 많은 순으로 저장해 두고, 1위가 더 큰 상을 받으면 다음 순위가 받는다", () => {
@@ -1202,14 +1229,15 @@ test("발표 화면: 짝은 원을 따라 잇고(공개된 마니또가 다음 �
   const slides = buildSlides(r, (x) => x);
   assert.equal(slides.filter((x) => x.type === "pairAsk").length, 5);
   assert.equal(slides.filter((x) => x.type === "pairShow").length, 5);
-  // 시상: 숫자 정하기 → 2등(3명, 한 명씩) → 3등(후기상) → 4등 → 5등(종이) → 1등(종이) → 겹친 자리 다시 채우기 → 6등(사이트)
+  // 시상: 시상 시작 → 2등(한 명씩, 아래 순위부터) → 3등(후기상, 한 명씩) → 4등 → 5등(종이) → 1등(종이) → 겹친 자리 다시 채우기 → 6등(사이트)
   const tail = slides.slice(slides.findIndex((x) => x.type === "drawGo")).map((x) => x.id);
-  assert.deepEqual(tail, ["drawGo", "best2", "best1", "best0", "bestReview", "draw_t4", "draw_t5", "draw_grand", "refill", "draw_t6", "end"]);
+  assert.deepEqual(tail, ["drawGo", "best1", "best0", "bestReview1", "bestReview0", "draw_t4", "draw_t5", "draw_grand", "refill", "draw_t6", "end"]);
   // 장면 수는 시상 전후가 같다(step이 장면 번호라서)
   assert.equal(buildSlides({ ...r, draws: { seed: "1", grand: { winners: ["A"] }, t6: { winners: ["B"] } } }, (x) => x).length, slides.length);
   // 공감을 받은 후기가 없으면 3등 장면이 없다
-  assert.ok(!buildSlides({ ...r, bestReview: null }, (x) => x).some((x) => x.id === "bestReview"));
-  assert.ok(buildSlides({ ...r, bestReview: null, reviewRank: [{ code: "A" }] }, (x) => x).some((x) => x.id === "bestReview"));
+  assert.ok(!buildSlides({ ...r, bestReview: null }, (x) => x).some((x) => x.type === "bestReview"));
+  // 공감을 받은 후기가 한 편뿐이어도 장면은 자리 수만큼(장면 수가 시상 중에 바뀌지 않게)
+  assert.equal(buildSlides({ ...r, bestReview: null, reviewRank: [{ code: "A" }] }, (x) => x).filter((x) => x.type === "bestReview").length, PRIZES.bestReview.count);
   assert.deepEqual(slides.slice(0, 3).map((x) => x.type), ["program", "cardWrite", "intro"]);
   assert.equal(slides.at(-1).type, "end");
   // 참여자 화면: 넘긴 장면까지만, step이 없는 예전 결과는 모두
@@ -1983,8 +2011,27 @@ test("이어 붙이기: 응모권은 주차마다 그 주차의 짝으로", () =
   assert.equal(t.X.mission, 2, "X: 1주차(Y가 인증) + 2주차(Z가 인증)");
   assert.equal(t.X.card, TICKET_RULES.cardBonus.hard + TICKET_RULES.cardBonus.normal, "두 주차 모두 카드 추가분");
   assert.equal(t.Z.entries, 2, "Z: Y의 1주차·X의 2주차 인증");
-  assert.equal(t.Y.mission, 1, "빠진 Y도 1주차 미션은 기록된다(송년회에 오면 이탈 표시를 풀어 반영)");
-  assert.equal(t.Y.total, 0, "중도 이탈 표시 중에는 0장");
+  // 짝을 이어 붙여 빠진 Y: 빠지기 전까지 한 것의 응모권을 받는다(사용자가 정함, 12/8). 중도 이탈 표시는 그대로 둔다
+  assert.equal(t.Y.mission, 1, "빠진 Y의 1주차 미션");
+  assert.equal(t.Y.entries, 1, "Y가 인증한 X의 1주차");
+  assert.deepEqual([t.Y.hidden, t.Y.guess], [0, 0], "지금 짝이 없어 은신·정답 지목은 없다");
+  assert.equal(t.Y.total, t.Y.mission + t.Y.entries + t.Y.partBonus, "중도 이탈 표시 그대로 응모권 인정");
+  // 파트 대항전 완수율에는 넣지 않는다(분모·분자 모두): P3는 A만(0/3)
+  const board = partStandings(HO.people, t);
+  assert.deepEqual(board.find((x) => x.part === "P3"), { part: "P3", members: 1, done: 0, max: 3, rate: 0, winner: false });
+  // 우승 파트 응모권: Y의 파트가 1위면 Y도 받는다(내 미션 1건 이상). P3의 A가 3건 모두 인정되면 P3 3/3으로 1위
+  const win = computeTickets({ ...HO, guesses: {}, deliveries: [], verdicts: { X_1: "received", X_2: "received", X_3: "received" },
+    missions: { ...HO.missions, A: { done: { 1: true, 2: true, 3: true } } } });
+  assert.equal(win.A.mission, 3);
+  assert.deepEqual([win.A.partBonus, win.Y.partBonus], [TICKET_RULES.partBonus, TICKET_RULES.partBonus], "우승 파트의 빠진 사람도 받는다");
+  assert.equal(win.Y.total, 3, "미션 1 + 인증 입력 1 + 우승 파트 1");
+  // 수상 제외로 표시하면 0장, 가입하지 않았으면 0장, 기록(handover) 없이 중도 이탈 표시만 있으면 0장
+  assert.equal(computeTickets({ ...HO, people: HO.people.map((p) => (p.pid === "Y" ? { ...p, disqualified: true } : p)), guesses: {}, deliveries: [] }).Y.total, 0);
+  assert.equal(computeTickets({ ...HO, people: HO.people.map((p) => (p.pid === "Y" ? { ...p, joined: false } : p)), guesses: {}, deliveries: [] }).Y.total, 0);
+  assert.equal(computeTickets({ ...HO, people: HO.people.map((p) => (p.pid === "B" ? { ...p, dropout: true } : p)), guesses: {}, deliveries: [] }).B.total, 0, "이어 붙이지 않은 중도 이탈은 0장");
+  // 표시를 풀면 파트 분모에 3주치로 들어간다(그래서 풀지 않는다): P3 = A 0/3 + Y 1/3
+  const unflag = HO.people.map((p) => ({ ...p, dropout: false }));
+  assert.deepEqual(partStandings(unflag, computeTickets({ ...HO, people: unflag, guesses: {}, deliveries: [] })).find((x) => x.part === "P3").max, 6);
   const back = computeTickets({ ...HO, people: HO.people.map((p) => ({ ...p, dropout: false })), guesses: {}, deliveries: [] });
   assert.equal(back.Y.mission, 1);
   assert.equal(back.Y.entries, 1, "Y가 인증한 X의 1주차");

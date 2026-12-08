@@ -1,7 +1,7 @@
 export const PHASES = ["준비", "미션 진행", "최종 지목", "마감", "집계", "공개"];
 // 마감(3): 지목까지 끝나고 집계를 기다리는 단계. 예전에는 투표 단계였다(투표는 없앴고, 단계는 한 칸씩만 넘어가므로 번호는 그대로 둔다)
 // 화면 코드 버전(배포할 때마다 올린다). 발표 화면이 이 값을 public/stage.build에 남기고, 더 예전 코드로 열려 있는 휴대폰은 맨 위 줄에 "새로 고침"을 보인다(StageBar).
-export const APP_BUILD = 2026120801;
+export const APP_BUILD = 2026120802;
 export const PHASE = { SETUP: 0, RUNNING: 1, GUESSING: 2, CLOSED: 3, SCORING: 4, REVEAL: 5 };
 
 export const REVIEW_MIN = 20;
@@ -68,8 +68,16 @@ export const SCHEDULE = [
   { date: "2026-12-01", time: "12:00", due: "11:00", kind: "week", text: "3주차 미션 시작 (2주차 미션은 11:00 마감 · 전원 칭찬 한 줄 + 원하면 카드 미션)" },
   { date: "2026-12-04", kind: "clue", text: "단서 2개 공개" },
   { date: "2026-12-08", time: "12:00", due: "11:00", kind: "close", text: "최종 지목 시작 (3주차 미션은 11:00 마감 · 마지막 단서: 파트)" },
-  { date: "2026-12-09", kind: "party", text: "송년회: 응모권 집계, 정체 공개, 시상, 추첨" },
+  // 최종 지목은 12/9(수) 10:00까지 받는다(사용자가 정함, 12/8: "오늘 못 한 사람은 내일 오전에도 … 9일 오전 10시까진 받아야겠다").
+  // 실제로 닫히는 것은 운영자가 운영 화면에서 "다음 단계로"(마감)를 누를 때다(자동으로 닫히지 않는다). 같은 날짜가 두 번 있으면 안 돼서 송년회 줄에 같이 적는다.
+  { date: "2026-12-09", due: "10:00", kind: "party", text: "최종 지목 10:00 마감 → 송년회: 응모권 집계, 정체 공개, 시상, 추첨" },
 ];
+// 최종 지목 마감 안내(화면 문구용). 받은 미션 인증·카드 확인·단서 바로잡기도 최종 지목이 닫힐 때 같이 닫힌다(보안 규칙: 단계 2까지)
+export const GUESS_DUE = (() => {
+  const e = SCHEDULE.find((x) => x.kind === "party");
+  const d = new Date(`${e.date}T00:00:00`);
+  return { date: e.date, time: e.due, label: `${d.getMonth() + 1}/${d.getDate()}(${"일월화수목금토"[d.getDay()]}) ${e.due}` };
+})();
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 // 이 기기의 오늘 날짜 "YYYY-MM-DD"(한국 시간 기기 기준)
 export function todayYmd(now = new Date()) {
