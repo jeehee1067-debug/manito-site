@@ -2609,3 +2609,68 @@ test("결산 영상 사진: 묶음 모양 확인, 문서로 나누기·다시 �
   assert.ok(photoMs({ review: "" }) >= 6000 && photoMs({ review: "가".repeat(600) }) <= 14000 && photoMs({ review: "가".repeat(200) }) > photoMs({ review: "" }));
   assert.deepEqual([photoSize({ review: "" }), photoSize({ review: "가".repeat(150) }), photoSize({ review: "가".repeat(300) })], ["s", "m", "l"]);
 });
+
+test("인증 대신 하기: 운영자가 대신 인증한 미션은 직접 인증과 같게 세고, 카드 확인·대상 응모권은 적은 대로, 직접 한 인증이 먼저", async () => {
+  const { proxyCandidates, proxyItems, proxyState, withProxy } = await import("../src/lib/proxyRedeem.js");
+  const { goldCandidates } = await import("../src/lib/gold.js");
+  // 기록 읽기: 모양이 이상한 줄은 버린다
+  const items = proxyItems({ items: {
+    A2: { receiverPid: "B", slot: 2, cardMatch: true, entry: false, at: 5, by: "u" },
+    A3: { receiverPid: "B", slot: 3, cardMatch: false, entry: true, at: 6, by: "u" },
+    bad1: { slot: 2 }, bad2: { receiverPid: "B", slot: 9 }, bad3: null,
+  } });
+  assert.deepEqual(Object.keys(items).sort(), ["A2", "A3"]);
+  assert.deepEqual(items.A2, { receiverPid: "B", slot: 2, cardMatch: true, entry: false, at: 5, by: "u" });
+  assert.deepEqual(proxyItems(null), {});
+
+  // 더하기: 직접 한 인증(무효 포함)이 있으면 그것이 먼저, 원래 자료는 바꾸지 않는다
+  const own = { A1: { receiverPid: "B", slot: 1, voided: false, cardMatch: true } };
+  const merged = withProxy(own, items);
+  assert.deepEqual(merged.A2, { receiverPid: "B", slot: 2, voided: false, proxy: true, cardMatch: true, noEntry: true });
+  assert.deepEqual(merged.A3, { receiverPid: "B", slot: 3, voided: false, proxy: true });
+  assert.deepEqual(Object.keys(own), ["A1"], "원래 인증 자료는 그대로");
+  const ownVoid = { A2: { receiverPid: "B", slot: 2, voided: true } };
+  assert.equal(withProxy(ownVoid, items).A2.voided, true, "대상이 직접 한 인증(무효 처리된 것도)이 먼저");
+
+  // 응모권: A → B → C → A. A는 1주차(도전, 직접 인증)·2주차(도전, 대신 인증·카드 같음)·3주차(쉬움, 대신 인증)
+  const people = ["A", "B", "C"].map((pid) => ({ pid, part: "가" }));
+  const assignments = { A: "B", B: "C", C: "A" };
+  const giverCodes = { A: { 1: "A1", 2: "A2", 3: "A3" }, B: { 1: "B1", 2: "B2", 3: "B3" }, C: { 1: "C1", 2: "C2", 3: "C3" } };
+  const missions = { A: { choices: { 1: HARD, 2: pickCard("hard", 1), 3: EASY_CARD }, done: { 1: true, 2: true, 3: true } } };
+  const base = { people, assignments, giverCodes, missions, guesses: {} };
+  const before = computeTickets({ ...base, redemptions: own });
+  const after = computeTickets({ ...base, redemptions: merged });
+  assert.equal(before.A.mission, 1); assert.equal(after.A.mission, 3, "대신 인증한 두 미션이 마니또의 미션으로 인정된다");
+  assert.equal(before.A.card, 2); assert.equal(after.A.card, 4, "카드와 같다고 적은 2주차만 카드 추가분(+2)");
+  assert.equal(before.B.entries, 1); assert.equal(after.B.entries, 2, "대상의 인증 입력은 '인정'으로 적은 3주차만(+1)");
+  // 카드 확인 없이 대신 인증하면 카드 추가분은 없다
+  const noCard = computeTickets({ ...base, redemptions: withProxy(own, proxyItems({ items: { A2: { receiverPid: "B", slot: 2, cardMatch: false, entry: false } } })) });
+  assert.equal(noCard.A.mission, 2); assert.equal(noCard.A.card, 2); assert.equal(noCard.B.entries, 1);
+
+  // 짝 현황: 대신 인증한 주차는 "인증됨"이고 proxy 표시, 대신 인증할 수 있는 것은 완료를 알렸고 인증 기록이 없는 주차만
+  const pairArgs = {
+    assignments: { A: { receiverPid: "B" }, B: { receiverPid: "C" } },
+    giverCodes: { A: { codes: giverCodes.A }, B: { codes: giverCodes.B } },
+    missions: { A: missions.A, B: { choices: { 1: EASY_CARD, 2: EASY_CARD }, done: { 1: true, 2: true } } },
+    verdicts: { C_2: { verdict: "missing" } },
+  };
+  const rowsBefore = pairRows({ ...pairArgs, redemptions: { ...own, B3: { receiverPid: "C", slot: 3, voided: true } } });
+  assert.deepEqual(proxyCandidates(rowsBefore).map((x) => `${x.receiverPid}:${x.slot}:${x.code}`), ["C:1:B1", "B:2:A2", "B:3:A3"],
+    "인증된 것(A1)·못 받음으로 확인한 것(B2)·완료 안 한 것·무효 처리된 것(B3)은 빼고");
+  const rowsAfter = pairRows({ ...pairArgs, redemptions: merged });
+  const a = rowsAfter.find((r) => r.giverPid === "A");
+  assert.equal(a.slots[2].status, "redeemed"); assert.equal(a.slots[2].proxy, true); assert.equal(a.slots[1].proxy, false);
+  assert.deepEqual(proxyCandidates(rowsAfter).map((x) => x.code), ["B1"]);
+
+  // 기록의 상태
+  const codes = { A: { codes: giverCodes.A } };
+  assert.equal(proxyState("A2", items.A2, { redemptions: own, giverCodes: codes }), "used");
+  assert.equal(proxyState("A2", items.A2, { redemptions: ownVoid, giverCodes: codes }), "own");
+  assert.equal(proxyState("ZZ", items.A2, { redemptions: own, giverCodes: codes }), "stale");
+
+  // 황금 카드 추첨: 대신 인증하면서 카드와 같다고 적은 미션은 추첨 대상
+  const gold = { cardId: MISSION_CARDS.hard.find((c) => c.gold).id, level: "hard", text: MISSION_CARDS.hard.find((c) => c.gold).text };
+  const gArgs = { week: 2, missions: { A: { choices: { 2: gold }, done: { 2: true } } }, giverCodes: codes, roster: [{ pid: "A", uid: "u1" }] };
+  assert.deepEqual(goldCandidates({ ...gArgs, redemptions: own }), []);
+  assert.deepEqual(goldCandidates({ ...gArgs, redemptions: merged }), ["A"]);
+});

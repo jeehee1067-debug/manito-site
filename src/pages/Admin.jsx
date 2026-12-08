@@ -10,11 +10,11 @@ import { HowTag, Panel } from "../ui.jsx";
 import { PHASE, PHASES, CARD_HOW, CLUE_COUNT, LEVEL_LABEL, MAIL_DOMAIN, PART_HINT_IDX, PRAISE_SLOT, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, RULES_VERSION, GUESS_DUE, guessDuePassed } from "../lib/constants.js";
 import { SLOT_STATUS_LABEL, assignmentHealth, cardPicks, clueAnswers, codeProblems, cluesDoneSet, midGuessStats, pairRows, receiverCodesOf, sameCodes, unresolvedSlots } from "../lib/pairs.js";
 import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAssignments } from "../lib/assign.js";
-import { computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
+import { cardLevel, computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
 import { angelGiftStatus, angelQueue, angelQueueStatus, matchAngels, needyReceivers } from "../lib/angels.js";
 import { recapStats } from "../lib/recap.js";
 import { SHOW_AUTO, SHOW_MAX, autoPicks, pickList, shareGroups, showRows } from "../lib/reviewShow.js";
-import { PACK_KIND, PHOTO_ITEMS_MAX, cleanPack } from "../lib/recapPhotos.js";
+import { PACK_KIND, PHOTO_IMGS_MAX, PHOTO_ITEMS_MAX, cleanPack } from "../lib/recapPhotos.js";
 import { clearRecapPhotos, loadRecapPhotos, saveRecapPhotos } from "../lib/recapPhotoStore.js";
 import { Recap } from "./Reveal.jsx";
 import { PresenterDeco } from "../xmas.jsx";
@@ -30,6 +30,7 @@ import { handoverItems } from "../lib/handover.js";
 import { saveFile } from "../lib/saveFile.js";
 import ResultSheet from "./ResultSheet.jsx";
 import { DELETE as HO_DELETE, planHandover, planUndo } from "../lib/handoverPlan.js";
+import { proxyCandidates, proxyItems, proxyState, withProxy } from "../lib/proxyRedeem.js";
 import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateLabel, lateState, lateUntilProblem } from "../lib/late.js";
 
 // Firestore 배치는 500건 제한이라 나눠서 커밋한다.
@@ -105,12 +106,22 @@ function useHandover() {
   return items;
 }
 
+// 운영자가 대신 인증한 기록(meta/proxyRedeem, lib/proxyRedeem.js). 불러오기 전에는 null, 없으면 {}.
+function useProxy() {
+  const [items, setItems] = useState(null);
+  useEffect(() => onSnapshot(doc(db, "meta", "proxyRedeem"), (s) => setItems(proxyItems(s.exists() ? s.data() : null)), () => setItems({})), []);
+  return items;
+}
+
 // 짝 현황: 마니또별 주차 상태와 지목. "짝 현황" 표와 "받은 게 없어요 확인" 표가 같이 쓴다.
 function usePairs() {
   const assignments = useColl("assignments");
   const giverCodes = useColl("giverCodes");
   const missions = useColl("giverMissions");
-  const redemptions = useColl("redemptions");
+  const ownRedemptions = useColl("redemptions");
+  const proxy = useProxy();
+  // 운영자가 대신 인증한 것도 인증으로 본다(집계 calcAll과 같은 기준)
+  const redemptions = useMemo(() => (ownRedemptions && proxy ? withProxy(ownRedemptions, proxy) : null), [ownRedemptions, proxy]);
   const reports = useColl("reports");
   const verdicts = useColl("verdicts");
   const guesses = useColl("guesses");
@@ -336,6 +347,7 @@ function AdminFull() {
       {phase === PHASE.RUNNING && <HandoverPanel />}
       {phase === PHASE.RUNNING && <SlotReset />}
       {phase === PHASE.GUESSING && <LateOpen />}
+      {phase >= PHASE.GUESSING && phase <= PHASE.SCORING && <ProxyRedeem />}
       {phase >= PHASE.RUNNING && <CardPicks />}
       {phase >= PHASE.RUNNING && <GoldDraw />}
       {phase >= PHASE.RUNNING && <MidGuesses />}
@@ -2188,6 +2200,124 @@ function LateOpen() {
   );
 }
 
+// 인증 대신 하기(사용자가 정함, 12/9: "인증 못해준 부재자의 인증 내가 대신 하게 해줘" — lib/proxyRedeem.js).
+// 마니또가 완료를 알렸는데 대상이 자리에 없어 인증하지 못한 미션을 처음 운영자가 대신 인증한 것으로 적는다(meta/proxyRedeem, 운영자만 읽고 씀).
+// 인증 문서·피드 글은 만들지 않고(보안 규칙상 대상 본인만 만든다), 집계·검산·짝 현황·황금 카드 추첨이 이 기록을 인증처럼 읽는다.
+// 목록에는 대상 이름만 보인다(마니또 이름은 보이지 않는다 — 짝 현황과 달리 접혀 있지 않은 패널이라).
+function ProxyRedeem() {
+  const { config, nameOf, user } = useApp();
+  const isOwner = useIsOwner();
+  const { ready, rows, giverCodes } = usePairs();
+  const own = useColl("redemptions");
+  const proxy = useProxy();
+  const [pick, setPick] = useState("");
+  const [match, setMatch] = useState(false);
+  const [entry, setEntry] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  if (!isOwner || !ready || !own || !proxy) return null;
+  const label = (x) => `${nameOf(x.receiverPid)} · ${x.slot}주차`;
+  const candidates = proxyCandidates(rows).sort((a, b) => a.slot - b.slot || nameOf(a.receiverPid).localeCompare(nameOf(b.receiverPid), "ko"));
+  const cur = candidates.find((x) => x.code === pick) || null;
+  const name = cur ? nameOf(cur.receiverPid) : "";
+  // 카드 추가분이 걸린 카드(보통·도전)인지 — 칭찬만·쉬움은 카드 확인을 묻지 않는다
+  const bonus = cur ? R.cardBonus[cardLevel({ cardId: cur.cardId, level: cur.level, text: cur.text })] || 0 : 0;
+  const ref = doc(db, "meta", "proxyRedeem");
+  const scored = config.phase === PHASE.SCORING;
+
+  async function save() {
+    if (!cur) return;
+    if (typed.trim() !== name) { setMsg(`확인을 위해 이름 "${name}"을(를) 그대로 적어 주세요.`); return; }
+    const cardOn = bonus > 0 && match;
+    const lines = [
+      "· 이 미션은 대상이 직접 인증한 것과 같게 집계돼요(마니또의 미션 인정).",
+      bonus > 0 ? (cardOn ? `· 카드와 같았다고 확인: 마니또에게 카드 추가분 +${bonus}장(돈이 드는 카드면 비용 카드 +1도)이 붙어요.` : "· 카드 확인 없음: 카드 추가분은 붙지 않아요.") : "· 카드 추가분이 없는 미션이에요.",
+      entry ? `· ${name}님에게도 인증 입력 응모권 +1장을 인정해요(합쳐서 최대 ${R.maxReceiverEntries}장).` : `· ${name}님의 인증 입력 응모권은 인정하지 않아요.`,
+      "· 익명 피드에 후기는 올라가지 않고, 두 사람의 화면에는 표시되지 않아요.",
+    ];
+    if (!window.confirm(`${label(cur)} 미션을 ${name}님 대신 인증할까요?\n\n${lines.join("\n")}`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await setDoc(ref, { items: { [cur.code]: { receiverPid: cur.receiverPid, slot: cur.slot, cardMatch: cardOn, entry, at: Date.now(), by: user.uid } } }, { merge: true });
+      setMsg(`${label(cur)} 미션을 대신 인증했어요.${scored ? " 이미 집계했으면 아래 \"다시 집계\"를 눌러야 반영돼요." : " 집계할 때 반영돼요."}`);
+      setPick(""); setTyped(""); setMatch(false); setEntry(false);
+    } catch {
+      setMsg("저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(code, x) {
+    if (!window.confirm(`${label(x)} 미션을 대신 인증한 것을 취소할까요? (이 미션은 다시 인증 전 상태로 집계돼요.)`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await updateDoc(ref, { [`items.${code}`]: deleteField() });
+      setMsg(`${label(x)} 미션을 대신 인증한 것을 취소했어요.${scored ? " 이미 집계했으면 \"다시 집계\"를 눌러야 반영돼요." : ""}`);
+    } catch {
+      setMsg("취소하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const STATE = { used: "집계에 반영", own: "대상이 직접 인증함 (직접 한 인증으로 집계 — 이 기록은 쓰이지 않아요)", stale: "지금 코드와 맞지 않아 쓰이지 않아요" };
+  const list = Object.entries(proxy).sort((a, b) => a[1].at - b[1].at);
+  return (
+    <Panel title="인증 대신 하기 (자리에 없는 대상)">
+      <p className="small">
+        마니또가 완료를 알렸는데 대상이 휴가·병가 등으로 <b>인증하지 못한 미션</b>을 처음 운영자가 대신 인증해요. 대신 인증한 미션은
+        대상이 직접 인증한 것과 같게 집계돼요(마니또의 미션 인정, 황금 카드 추첨·칭호도 같은 기준). 실제로 전달된 것을 확인한 미션에만 쓰세요.
+      </p>
+      <ul className="plain small">
+        <li>· <b>카드 추가분</b>(보통 +{R.cardBonus.normal}·도전 +{R.cardBonus.hard}, 비용 카드 +{R.costBonus})은 "받은 것이 카드와 같았어요"를 체크했을 때만 붙어요.</li>
+        <li>· <b>대상의 인증 입력 응모권</b>(+{R.perReceiverEntry}장)은 따로 체크했을 때만 인정해요(체크하지 않으면 마니또 쪽만 반영).</li>
+        <li>· 익명 피드에 후기는 올라가지 않고, 마니또·대상의 화면에는 표시되지 않아요(마니또 화면에는 "인증을 기다리는 중"으로 남아요 — 필요하면 직접 알려 주세요).</li>
+        <li>· 대상이 나중에 직접 인증하면 직접 한 인증이 먼저예요. {scored ? <b>집계한 뒤에 바꿨으면 "다시 집계"를 눌러야 반영돼요.</b> : "집계할 때 반영돼요."}</li>
+      </ul>
+      <label className="stack">
+        <span className="panel-label">완료 알림은 왔는데 인증이 없는 미션</span>
+        <select className="pk-input" value={pick} onChange={(e) => { setPick(e.target.value); setTyped(""); setMatch(false); setEntry(false); setMsg(""); }} aria-label="대신 인증할 미션">
+          <option value="">미션 고르기 ({candidates.length}건)</option>
+          {candidates.map((x) => <option key={x.code} value={x.code}>{label(x)}</option>)}
+        </select>
+      </label>
+      {cur && (
+        <div className="stack tight">
+          <p className="small">
+            마니또가 고른 카드: <b>{cur.level === "praise" ? "칭찬만" : `${LEVEL_LABEL[cur.level] || "-"}${cur.text ? ` · ${cur.text}` : ""}`}</b>
+            {cur.status === "auto" && " — 칭찬 카드는 인증이 없어도 마니또의 미션으로 이미 인정돼요."}
+            {cur.status === "confirmed" && " — \"받았음\"으로 확인해 마니또의 미션은 이미 인정돼요."}
+          </p>
+          {bonus > 0
+            ? <label className="check"><input type="checkbox" checked={match} onChange={(e) => setMatch(e.target.checked)} /> 받은 것이 마니또가 고른 카드와 같았어요 (마니또에게 카드 추가분 +{bonus}장)</label>
+            : <p className="small muted">이 미션은 카드 추가분이 없어요(칭찬만·쉬움).</p>}
+          <label className="check"><input type="checkbox" checked={entry} onChange={(e) => setEntry(e.target.checked)} /> {name}님에게도 인증 입력 응모권 +{R.perReceiverEntry}장 인정</label>
+          <div className="inline">
+            <input className="pk-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`확인: "${name}" 입력`} aria-label="대신 인증할 대상 이름 확인" />
+            <button type="button" className="pk-btn sm" disabled={busy || typed.trim() !== name} onClick={save}>대신 인증하기</button>
+          </div>
+        </div>
+      )}
+      {msg && <p className="note small" role="status">{msg}</p>}
+      {list.length > 0 && (
+        <>
+          <p className="panel-label">대신 인증한 미션 {list.length}건</p>
+          <ul className="plain small">
+            {list.map(([code, x]) => (
+              <li key={code}>
+                <b>{label(x)}</b> · {x.cardMatch ? "카드와 같음" : "카드 확인 없음"} · {x.entry ? "대상 응모권 인정" : "대상 응모권 없음"} · {STATE[proxyState(code, x, { redemptions: own, giverCodes })]}{" "}
+                <button type="button" className="text-btn" disabled={busy} onClick={() => cancel(code, x)}>취소</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
+
 function HandoverPanel() {
   const isOwner = useIsOwner();
   const { nameOf } = useApp();
@@ -2354,7 +2484,7 @@ function Pairs() {
     const level = x.level === "praise" ? "칭찬" : LEVEL_LABEL[x.level];
     return (
       <td key={slot} className={`st-${x.status}`} title={x.text || undefined}>
-        {x.status === "none" ? "-" : <>{level && <span className="small">{level} · </span>}{SLOT_STATUS_LABEL[x.status]}{x.notes > 0 && <span className="small"> +쪽지 {x.notes}</span>}</>}
+        {x.status === "none" ? "-" : <>{level && <span className="small">{level} · </span>}{SLOT_STATUS_LABEL[x.status]}{x.proxy && <span className="small"> (운영자가 대신)</span>}{x.notes > 0 && <span className="small"> +쪽지 {x.notes}</span>}</>}
         {x.receiverPid && x.receiverPid !== r.receiverPid && <span className="small muted"> (→ {nameOf(x.receiverPid)})</span>}
       </td>
     );
@@ -2528,7 +2658,9 @@ function GoldDraw() {
   const roster = useFullRoster();
   const missions = useColl("giverMissions");
   const giverCodes = useColl("giverCodes");
-  const redemptions = useColl("redemptions");
+  const ownRedemptions = useColl("redemptions");
+  const proxy = useProxy();
+  const redemptions = ownRedemptions && proxy ? withProxy(ownRedemptions, proxy) : null; // 운영자가 대신 인증한 것도 인증으로 본다
   const [record, setRecord] = useState(undefined);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2733,10 +2865,13 @@ function CodeCheck() {
 // 응모권 계산에 필요한 자료를 모두 읽어 계산한다. 집계하기와 검산이 같이 쓴다.
 // awards = false(검산): 응모권만 다시 계산한다(3등·2등 동점 기준에 쓰는 공감 문서는 읽지 않는다)
 async function calcAll(roster, assignVer, { awards = true } = {}) {
-  const [assignments, giverCodes, redemptions, missions, guesses, deliveries, verdicts, clues, midGuesses, toManito, feed, angels, angelGifts, angelVolunteers] = await Promise.all(
+  const [assignments, giverCodes, ownRedemptions, missions, guesses, deliveries, verdicts, clues, midGuesses, toManito, feed, angels, angelGifts, angelVolunteers] = await Promise.all(
     ["assignments", "giverCodes", "redemptions", "giverMissions", "guesses", "deliveries", "verdicts", "clues", "midGuesses", "toManito", "feed", "angels", "angelGifts", "angelVolunteers"]
       .map((n) => readAll(n).catch(() => ({}))) // 새 기능 컬렉션(중간 추측·한마디)이 비어 있거나 예전 규칙이어도 집계는 되게
   );
+  // 운영자가 대신 인증한 것(meta/proxyRedeem, lib/proxyRedeem.js)을 인증 문서처럼 더한다. 대상이 직접 한 인증이 있으면 그것이 먼저다
+  const proxy = proxyItems(await getDoc(doc(db, "meta", "proxyRedeem")).then((s) => (s.exists() ? s.data() : null)).catch(() => null));
+  const redemptions = withProxy(ownRedemptions, proxy);
   const people = roster.map((r) => ({
     pid: r.pid, part: (r.part || "").trim() || null,
     disqualified: Boolean(r.disqualified), joined: Boolean(r.uid), dropout: Boolean(r.dropout),
@@ -3028,6 +3163,22 @@ function RecapPhotos() {
       if (photoInput.current) photoInput.current.value = "";
     });
   }
+  // 이미 있는 사진 화면에 사진을 한 장 더한다(한 화면에 PHOTO_IMGS_MAX장까지 — 사용자가 정함, 12/9: "쇼핑백 선물 사진에 이것도 같이 넣어줘").
+  // 글(날짜·제목·후기)과 모아 보기는 그대로 둔다
+  const moreInput = useRef(null);
+  const moreAt = useRef(-1);
+  function onMore(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const i = moreAt.current;
+    if (!file || !cur?.items[i]) return;
+    run(async () => {
+      const img = await fileToImage(file);
+      const pack = cleanPack({ kind: PACK_KIND, items: cur.items.map((x, j) => (j === i ? { ...x, imgs: [...x.imgs, shrinkImage(img)] } : x)), ...(cur.grid ? { grid: cur.grid } : {}) });
+      if (pack.error) throw new Error(pack.error);
+      await store(pack, `${i + 1}번째 화면 "${cur.items[i].title || "(제목 없음)"}"에 사진을 더했어요.`);
+    });
+  }
   const clearAll = () => window.confirm("결산 영상 사진을 모두 지울까요? (영상은 숫자 화면만 남아요)") && run(() => clearRecapPhotos().then(() => setMsg("모두 지웠어요.")));
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
   return (
@@ -3045,10 +3196,12 @@ function RecapPhotos() {
             <li key={i}>
               {x.imgs.map((src, j) => <img key={j} src={src} alt="" />)}
               <span className="small"><b>{x.title || "(제목 없음)"}</b>{x.date ? ` · ${x.date}` : ""}{x.review ? ` · 후기 ${x.review.length}자` : ""}</span>
+              {x.imgs.length < PHOTO_IMGS_MAX && <button type="button" className="text-btn" disabled={busy} onClick={() => { moreAt.current = i; moreInput.current?.click(); }}>이 화면에 사진 더하기</button>}
             </li>
           ))}
         </ol>
       )}
+      <input ref={moreInput} type="file" accept="image/*" hidden onChange={onMore} data-testid="recap-more" />
       <div className="inline">
         <input ref={packInput} type="file" accept="application/json,.json" hidden onChange={onPack} data-testid="recap-pack" />
         <button type="button" className="pk-btn sm main" disabled={busy} onClick={() => packInput.current?.click()}>사진 묶음 파일 올리기</button>
@@ -3063,7 +3216,7 @@ function RecapPhotos() {
           <input className="pk-input" placeholder="제목 (예: 책상 위의 깜짝 선물)" maxLength={40} value={form.title} onChange={set("title")} />
           <input className="pk-input" placeholder="한 줄 설명" maxLength={120} value={form.caption} onChange={set("caption")} />
           <textarea className="pk-input" rows={3} placeholder="받은 사람의 후기 (없으면 비워 두기)" maxLength={600} value={form.review} onChange={set("review")} />
-          <p className="small">사진은 긴 변 900px로 줄여 저장하고, 모아 보기에도 한 장 더해져요. 사진 화면은 {PHOTO_ITEMS_MAX}개까지. 한 장만 빼는 기능은 없어요(모두 지우고 다시 올리기).</p>
+          <p className="small">사진은 긴 변 900px로 줄여 저장하고, 모아 보기에도 한 장 더해져요. 사진 화면은 {PHOTO_ITEMS_MAX}개까지. 이미 있는 화면에 사진을 같이 넣으려면 위 목록의 "이 화면에 사진 더하기"(한 화면에 {PHOTO_IMGS_MAX}장까지). 한 장만 빼는 기능은 없어요(모두 지우고 다시 올리기).</p>
           <button type="submit" className="pk-btn sm" disabled={busy}>이 사진 더하기</button>
         </form>
       </details>

@@ -20,14 +20,16 @@ const stageRef = () => doc(db, "public", "stage");
 // 발표 화면이 넘긴 장면 번호를 남긴다(한 묶음): 결과 문서의 step(참여자 결과 탭이 그 장면까지 열린다) +
 // public/stage(휴대폰 맨 위 "송년회 진행 중 : 지금 차례 …" 줄과 "내 차례" 알림 — StageBar.jsx, lib/reveal.js stageInfo)
 // view: 운영자가 지금 보고 있는 장면(휴대폰 "따라 보기"가 이 장면을 그대로 보여 준다 — LiveView). 앞으로 넘길 때는 step과 같다.
-function saveStep(slides, i) {
+// rf: 결산 영상 장면에서 운영자가 지금 띄운 화면의 이름(recapFrames — "people"·"photo3"…). 따라 보는 휴대폰이 같은 화면을 보인다
+// (사용자가 정함, 12/9: "내가 넘기면 모두 넘어가는 방식으로"). 다른 장면에서는 빈 글자.
+function saveStep(slides, i, rf = "") {
   const b = writeBatch(db);
   b.update(resultRef(), { step: i });
-  b.set(stageRef(), { ...stageInfo(slides, i), view: i, build: APP_BUILD, at: serverTimestamp() });
+  b.set(stageRef(), { ...stageInfo(slides, i), view: i, rf: rf || "", build: APP_BUILD, at: serverTimestamp() });
   return b.commit();
 }
-// 이미 지나온 장면을 다시 띄울 때: 공개 범위(step)는 그대로 두고 휴대폰이 보는 장면만 바꾼다
-const saveView = (i) => setDoc(stageRef(), { view: i }, { merge: true });
+// 이미 지나온 장면을 다시 띄울 때·결산 영상 안에서 화면만 넘길 때: 공개 범위(step)는 그대로 두고 휴대폰이 보는 장면·화면만 바꾼다
+const saveView = (i, rf = "") => setDoc(stageRef(), { view: i, rf: rf || "" }, { merge: true });
 // 휴대폰 "따라 보기"(보기 전용)에서 장면을 그릴 때: 운영자 입력 칸을 숨기고, 6등은 발표 화면이 공개한 수만큼만 보인다
 const ViewerCtx = createContext(null);
 // 화면 켜 두기(따라 보는 동안 휴대폰이 저절로 꺼지지 않게). 지원하지 않는 브라우저에서는 아무 일도 없다
@@ -688,10 +690,25 @@ function Presenter({ r, slides, onClose, dry = false }) {
         : "";
   const mustDraw = Boolean(todo) && !skipped.has(slide.id);
   const canSkip = mustDraw && slide.type !== "drawGo";
-  const go = (d) => { if (d > 0 && mustDraw) return; setI((x) => Math.max(0, Math.min(last, x + d))); };
+  // 결산 영상 장면: "다음"·"이전"이 영상 안의 화면(숫자·사진)을 한 장씩 넘기고, 마지막 화면에서야 다음 장면으로 간다.
+  // 지금 화면의 이름을 public/stage.rf에 남겨 따라 보는 휴대폰도 같은 화면을 본다(저절로 넘어가지 않는다)
+  const photos = useRecapPhotos();
+  const [rk, setRk] = useState(0);
+  const recap = slide.type === "intro" ? recapFrames(r, photos) : null;
+  const rkNow = recap ? Math.min(rk, recap.length - 1) : 0;
+  const rf = recap ? recap[rkNow] : "";
+  const go = (d) => {
+    if (recap && d > 0 && rkNow < recap.length - 1) { setRk(rkNow + 1); return; }
+    if (recap && d < 0 && rkNow > 0) { setRk(rkNow - 1); return; }
+    if (d > 0 && mustDraw) return;
+    const to = Math.max(0, Math.min(last, i + d));
+    if (slides[to].type === "intro" && to !== i) setRk(d > 0 ? 0 : 999); // 앞에서 들어오면 첫 화면, 뒤에서 돌아오면 맺음말
+    setI(to);
+  };
 
   // 발표 화면을 열면 지금 장면을 휴대폰 "지금 차례" 줄에 한 번 남긴다(첫 장면 "오늘의 식순"은 장면 번호가 0이라 아래에서는 남기지 않는다)
-  const sent = useRef(-1); // 휴대폰에 마지막으로 알린 장면(같은 장면을 두 번 쓰지 않게 — 쓸 때마다 휴대폰 수만큼 읽기가 든다)
+  const key = `${i}:${rf}`; // 장면 번호 + 결산 영상 화면
+  const sent = useRef(""); // 휴대폰에 마지막으로 알린 장면(같은 장면을 두 번 쓰지 않게 — 쓸 때마다 휴대폰 수만큼 읽기가 든다)
   // 휴대폰에 전달됐는지: ok / wait(보내는 중) / slow(SLOW_MS 넘게 답이 없음 — 인터넷이 끊기면 저장은 기다렸다가 다시 이어지면 간다) / fail(거부됨)
   const [sync, setSync] = useState("ok");
   const seq = useRef(0);
@@ -701,14 +718,14 @@ function Presenter({ r, slides, onClose, dry = false }) {
     const slow = setTimeout(() => { if (seq.current === id) setSync("slow"); }, SLOW_MS);
     p.then(() => { clearTimeout(slow); if (seq.current === id) setSync("ok"); }, () => { clearTimeout(slow); if (seq.current === id) setSync("fail"); });
   };
-  const resend = () => { sent.current = i; push(i >= (r.step ?? 0) ? saveStep(slides, i) : saveView(i)); };
-  useEffect(() => { if (!dry && i >= (r.step ?? 0)) { sent.current = i; push(saveStep(slides, i)); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const resend = () => { sent.current = key; push(i >= (r.step ?? 0) ? saveStep(slides, i, rf) : saveView(i, rf)); };
+  useEffect(() => { if (!dry && i >= (r.step ?? 0)) { sent.current = key; push(saveStep(slides, i, rf)); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (dry || sent.current === i) return undefined;
+    if (dry || sent.current === key) return undefined;
     const fresh = i > (r.step ?? -1);
-    const t = setTimeout(() => { sent.current = i; push(fresh ? saveStep(slides, i) : saveView(i)); }, SAVE_DELAY);
+    const t = setTimeout(() => { sent.current = key; push(fresh ? saveStep(slides, i, rf) : saveView(i, rf)); }, SAVE_DELAY);
     return () => clearTimeout(t);
-  }, [i, r.step]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, r.step]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const on = (e) => {
       if (e.target.tagName === "INPUT") return;
@@ -737,7 +754,7 @@ function Presenter({ r, slides, onClose, dry = false }) {
   const close = () => {
     if (dry) { onClose(); return; }
     if (started && i < last && !window.confirm("발표 화면을 닫을까요?\n\n닫으면 이 화면(운영자 결과 탭)에 아직 발표하지 않은 당첨자까지 모두 보여요. 옆 사람이 볼 수 있다면 발표를 마친 뒤에 닫아 주세요.")) return;
-    if (i > (r.step ?? -1) && sent.current !== i) saveStep(slides, i).catch(() => {}); // 늦게 남기려던 장면 번호를 닫기 전에 남긴다
+    if (i > (r.step ?? -1) && sent.current !== key) saveStep(slides, i, rf).catch(() => {}); // 늦게 남기려던 장면 번호를 닫기 전에 남긴다
     onClose();
   };
 
@@ -746,15 +763,15 @@ function Presenter({ r, slides, onClose, dry = false }) {
       <PresenterDeco />
       {chip && <div className="pres-sec-chip"><span className="pres-num">{chip.n}</span>{chip.title}</div>}
       <div className="pres-stage" key={slide.id}>
-        {dry ? <ViewerCtx.Provider value={DRY_CTX}><Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} /></ViewerCtx.Provider>
-          : <Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} />}
+        {dry ? <ViewerCtx.Provider value={DRY_CTX}><Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} recap={{ k: rkNow, setK: setRk }} /></ViewerCtx.Provider>
+          : <Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} recap={{ k: rkNow, setK: setRk }} />}
       </div>
       <div className={mustDraw || sync === "slow" || sync === "fail" ? "pres-controls need" : "pres-controls"}>
         {dry && <span className="small">미리 보기 · 저장 안 함</span>}
         {sync === "slow" && <span className="small pres-sync" role="alert">⚠ 휴대폰에 아직 전달되지 않았어요. 이 기기의 인터넷 연결을 확인해 주세요(이어지면 저절로 전달돼요)</span>}
         {sync === "fail" && <><span className="small pres-sync" role="alert">⚠ 휴대폰에 전달하지 못했어요</span><button className="pk-btn sm gold" onClick={resend}>다시 보내기</button></>}
         <button className="pk-btn sm" onClick={() => go(-1)} disabled={i === 0}>◀ 이전</button>
-        <span className="small">{i + 1} / {slides.length}</span>
+        <span className="small">{i + 1} / {slides.length}{recap && <b className="pres-recap-n"> · 결산 화면 {rkNow + 1} / {recap.length}</b>}</span>
         <button className="pk-btn main" onClick={() => go(1)} disabled={i === last || mustDraw}>다음 ▶</button>
         {mustDraw && <span className="small">{todo}</span>}
         {canSkip && <button className="text-btn" onClick={() => setSkipped((x) => new Set(x).add(slide.id))}>비워 두고 넘어가기</button>}
@@ -904,17 +921,29 @@ function recapFrames(r, photos) {
   f.push("outro");
   return f;
 }
-export function Recap({ r }) {
+// 화면을 넘기는 방식 세 가지:
+//  - ctl({ k, setK }): 발표 화면(운영자) — "다음"·"이전"·아래 점으로 운영자가 넘긴다(저절로 넘어가지 않는다)
+//  - 따라 보기(휴대폰 LiveView): 발표 화면이 띄운 화면(public/stage.rf)을 그대로 따라간다. 점은 누를 수 없다
+//  - 그 밖(결과 탭 "다시 보기", 운영 화면 미리 보기, 예전 코드로 넘기는 발표): 저절로 넘어가고 점으로 고를 수 있다
+export function Recap({ r, ctl = null }) {
+  const viewer = useContext(ViewerCtx);
   const photos = useRecapPhotos();
   const frames = recapFrames(r, photos);
-  const [k, setK] = useState(0);
+  const [own, setOwn] = useState(0);
+  const rf = viewer?.stage?.rf;
+  const follow = !ctl && typeof rf === "string" && rf !== "";
+  const held = useRef(0); // 따라 보기: 아직 모르는 화면(사진을 읽는 중)이면 보던 화면에 머문다
+  if (follow && frames.indexOf(rf) >= 0) held.current = frames.indexOf(rf);
+  const k = Math.min(ctl ? ctl.k : follow ? held.current : own, frames.length - 1);
+  const setK = ctl ? ctl.setK : follow ? null : setOwn;
+  const manual = Boolean(ctl) || follow;
   const photoOf = (name) => (name?.startsWith("photo") ? photos?.items[Number(name.slice(5))] : null);
   useEffect(() => {
-    if (k >= frames.length - 1) return undefined;
+    if (manual || k >= frames.length - 1) return undefined;
     const name = frames[k];
-    const t = setTimeout(() => setK(k + 1), k === 0 ? 3500 : photoOf(name) ? photoMs(photoOf(name)) : name === "grid" ? RECAP_GRID_MS : RECAP_MS);
+    const t = setTimeout(() => setOwn(k + 1), k === 0 ? 3500 : photoOf(name) ? photoMs(photoOf(name)) : name === "grid" ? RECAP_GRID_MS : RECAP_MS);
     return () => clearTimeout(t);
-  }, [k, frames.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [k, frames.length, manual]); // eslint-disable-line react-hooks/exhaustive-deps
   const s = r.stats || {};
   const x = s.recap || {};
   const start = SCHEDULE.find((e) => e.kind === "week")?.date;
@@ -1066,7 +1095,7 @@ export function Recap({ r }) {
       <div className="recap-frame" key={f}>{body}</div>
       <div className={frames.length > 12 ? "recap-nav many" : "recap-nav"} role="group" aria-label="결산 영상">
         {frames.map((name, j) => (
-          <button key={name} type="button" className={j === k ? "is-on" : j < k ? "is-done" : ""} aria-label={`결산 ${j + 1}번째 화면`} aria-current={j === k ? "step" : undefined} onClick={() => setK(j)} />
+          <button key={name} type="button" className={j === k ? "is-on" : j < k ? "is-done" : ""} aria-label={`결산 ${j + 1}번째 화면`} aria-current={j === k ? "step" : undefined} disabled={!setK} onClick={setK ? () => setK(j) : undefined} />
         ))}
       </div>
     </div>
@@ -1105,7 +1134,7 @@ function ShareSlide({ r, k, nameOf }) {
   );
 }
 
-function Slide({ r, slide, nameOf, pairCount }) {
+function Slide({ r, slide, nameOf, pairCount, recap = null }) {
   const s = r.stats || {};
   switch (slide.type) {
     case "program":
@@ -1148,7 +1177,7 @@ function Slide({ r, slide, nameOf, pairCount }) {
       );
     }
     case "intro":
-      return <Recap r={r} />;
+      return <Recap r={r} ctl={recap} />;
     case "parts":
       return (
         <div className="pres-center wide">

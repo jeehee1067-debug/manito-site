@@ -70,7 +70,7 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   const nextBtn = pres.getByRole("button", { name: "다음 ▶" });
   const next = async () => { await nextBtn.click(); await admin.waitForTimeout(150); };
   const title = (t) => pres.locator(".pres-title", { hasText: t });
-  for (let k = 0; k < 6 && !(await pres.getByRole("button", { name: /남은 짝 건너뛰/ }).count()); k++) await next();
+  for (let k = 0; k < 40 && !(await pres.getByRole("button", { name: /남은 짝 건너뛰/ }).count()); k++) await next(); // 결산 영상은 "다음"이 화면을 한 장씩 넘긴다
   await pres.getByRole("button", { name: /남은 짝 건너뛰/ }).click();
   await title("명탐정 · 수호천사 · 칭호").waitFor(); // 건너뛰면 식순 3 제목으로
   await next(); await pres.locator(".pres-h2", { hasText: "명탐정" }).waitFor();
