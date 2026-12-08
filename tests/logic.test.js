@@ -1679,12 +1679,16 @@ test("주차별 미션 마감: 1주차는 2주차 시작, 2주차는 3주차 시
     assert.match(e.text, /11:00 마감/, "타임라인 글에도 안내 마감 11:00이 보인다");
   }
   assert.deepEqual([1, 2, 3].map((w) => weekDeadline(w).time), ["11:00", "11:00", "11:00"]);
-  const { deadlinePassed } = await import("../src/lib/constants.js");
+  const { deadlinePassed, GUESS_DUE, guessDuePassed } = await import("../src/lib/constants.js");
   assert.equal(deadlinePassed(1, new Date("2026-11-24T10:59:00")), false);
   assert.equal(deadlinePassed(1, new Date("2026-11-24T11:00:00")), true, "11:00이 지나면 '마감 시각이 지났어요'(실제로는 12:00 전까지 할 수 있음)");
   assert.equal(deadlinePassed(2, new Date("2026-12-01T10:59:00")), false);
   assert.equal(deadlinePassed(2, new Date("2026-12-01T11:30:00")), true);
   assert.equal(deadlinePassed(3, new Date("2026-12-08T10:00:00")), false);
+  // 최종 지목: 12/8에서 12/9로 넘어가는 자정(한국 시간)으로 안내한다. 그 뒤에는 "마감 시각이 지났어요"
+  assert.equal(guessDuePassed(Date.parse("2026-12-08T23:59:59+09:00")), false);
+  assert.equal(guessDuePassed(Date.parse("2026-12-09T00:00:00+09:00")), true);
+  assert.ok(GUESS_DUE.label.includes("12/8") && !/10:00/.test(GUESS_DUE.label), "화면에는 자정으로만 안내한다");
   assert.equal(deadlinePassed(3, new Date("2026-12-08T11:30:00")), true);
 });
 

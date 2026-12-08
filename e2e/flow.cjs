@@ -284,7 +284,7 @@ const step = (s) => console.log("▶", s);
       assert.match(prizeRows[4], /^5등 응모권 추첨 6명, 3만원권 /);
       assert.match(prizeRows[5], /^6등 응모권 추첨 15명, 1만원 커피 쿠폰 /);
       assert.equal(await panel(page, "상품과 추첨").getByText("추후 공지").count(), 0, "추후 공지인 상이 없다");
-      await panel(page, "단서와 최종 지목").getByText("최종 지목은 12/9(수) 10:00까지").waitFor();
+      await panel(page, "단서와 최종 지목").getByText("최종 지목은 12/8(화) 밤 12시(자정)까지").waitFor();
       assert.equal(await shown(page).getByText("사이트 관리 계정").count(), 0, "사이트 관리 계정 설명은 지웠다");
     }
     assert.equal(await shown(page).getByText("투표").count(), 0, "규칙 탭에 '투표' 글자 없음(투표는 없앰)");

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { collection, doc, getDoc, increment, onSnapshot, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { useApp, Loading } from "../App.jsx";
-import { CARD_HOW, cardFlow, cardHow, DROP_TIP, DROP_TIP_SHORT, EXTRA_NOTES_MAX, NOTE_MAX, FIRST_CLUE_DATE, PROFILE_DUE, shortDate, LEVEL_LABEL, MISSION_CARDS, PHASE, PRAISE_SLOT, SCHEDULE, SPEND_GUIDE_WON, GUESS_DUE, scheduleLabel, todayYmd, weekDeadline, deadlinePassed, isGoldCard, isNewCard } from "../lib/constants.js";
+import { CARD_HOW, cardFlow, cardHow, DROP_TIP, DROP_TIP_SHORT, EXTRA_NOTES_MAX, NOTE_MAX, FIRST_CLUE_DATE, PROFILE_DUE, shortDate, LEVEL_LABEL, MISSION_CARDS, PHASE, PRAISE_SLOT, SCHEDULE, SPEND_GUIDE_WON, GUESS_DUE, guessDuePassed, scheduleLabel, todayYmd, weekDeadline, deadlinePassed, isGoldCard, isNewCard } from "../lib/constants.js";
 import { DEAL_COUNT, dealCards, goldDeal } from "../lib/cards.js";
 import { isGoldChoice } from "../lib/gold.js";
 import { syncClues } from "../lib/sync.js";
@@ -158,7 +158,7 @@ export default function MyMission({ active = true }) {
     if (extra.mid && !extra.mid[week]) todo.push({ text: `${week}주차 추측 남기기 (용의자 보드)`, href: "#detective" });
   }
   if (lateOn && !missions.done?.[LATE_SLOT]) todo.push({ text: `${LATE_SLOT}주차 미션 하기 — 운영진이 ${lateLabel(late)}까지 나에게만 따로 열어 줬어요`, href: null });
-  if (config.phase === PHASE.GUESSING && !progress.unknown && !progress.guessed) todo.push({ text: `최종 지목하기 (마지막 단서: 마니또의 파트 공개) — ${GUESS_DUE.label} 마감`, href: "#detective" });
+  if (config.phase === PHASE.GUESSING && !progress.unknown && !progress.guessed) todo.push({ text: `최종 지목하기 (마지막 단서: 마니또의 파트 공개) — ${guessDuePassed() ? "마감 시각이 지났어요. 곧 닫히니 지금 해 주세요" : `${GUESS_DUE.label} 마감`}`, href: "#detective" });
   // 완료 알림보다 먼저 인증해서 카드를 못 본 미션: 알림이 온 뒤 카드를 확인해야 마니또의 카드 추가분이 붙는다(인증과 같은 기간)
   const cardChecks = (mine || []).filter((r) => r.cardMatch === undefined && !r.voided
     && inbox.some((d) => d.kind === "mission" && d.slot === r.slot && d.card && TICKET_RULES.cardBonus[d.card.level] > 0)).length;

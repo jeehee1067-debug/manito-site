@@ -8,7 +8,7 @@ import { angelGiftStatus } from "../lib/angels.js";
 import { forgetFeed } from "../lib/feedCache.js";
 import { useApp } from "../App.jsx";
 import { Avatar, Dialogue, Giver, HowTag, Panel, RoleNote } from "../ui.jsx";
-import { cardHow, isGoldCard, LEVEL_LABEL, PHASE, PRAISE_SLOT, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, CLUE_COUNT, PART_HINT_IDX, clueScheduleText, TO_MANITO_MAX, cardFlow, GUESS_DUE } from "../lib/constants.js";
+import { cardHow, isGoldCard, LEVEL_LABEL, PHASE, PRAISE_SLOT, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, CLUE_COUNT, PART_HINT_IDX, clueScheduleText, TO_MANITO_MAX, cardFlow, GUESS_DUE, guessDuePassed } from "../lib/constants.js";
 import { normalizeCode } from "../lib/random.js";
 import { bump } from "../lib/writes.js";
 import { TICKET_RULES } from "../config/prizes.js";
@@ -424,7 +424,7 @@ function CodeEntry({ myPid, items, prefill }) {
   return (
     <Panel title={allDone ? "인증하기 ✔" : "인증하기"}>
       {!running && <p className="muted">인증은 미션 진행 기간과 최종 지목 기간에 할 수 있어요.</p>}
-      {config.phase === PHASE.GUESSING && <p className="small note">미션은 마감됐어요. 받은 미션은 최종 지목이 마감되기 전({GUESS_DUE.label})까지 인증할 수 있어요.</p>}
+      {config.phase === PHASE.GUESSING && <p className="small note">미션은 마감됐어요. 받은 미션은 최종 지목이 마감되기 전까지 인증할 수 있어요. {guessDuePassed() ? `마감 시각(${GUESS_DUE.label})이 지났어요. 곧 닫히니 지금 인증해 주세요.` : `최종 지목 마감은 ${GUESS_DUE.label}예요.`}</p>}
       {mine !== null && (
         <ul className="plain redeem-status" aria-label="주차별 인증 상태">
           {openWeeks.map((w) => (
@@ -819,7 +819,9 @@ function Suspects({ myPid, hintPart }) {
             </select>
           </label>
           <button className="pk-btn gold" disabled={!pick}>이 사람으로 지목</button>
-          <p className="small">최종 지목은 <b>{GUESS_DUE.label}</b>까지 받아요. 그 전까지는 바꿀 수 있어요.</p>
+          {guessDuePassed()
+            ? <p className="small warn-text">마감 시각(<b>{GUESS_DUE.label}</b>)이 지났어요. 곧 닫히니 지금 지목해 주세요.</p>
+            : <p className="small">최종 지목은 <b>{GUESS_DUE.label}</b>까지 받아요. 그 전까지는 바꿀 수 있어요.</p>}
         </form>
       )}
       {guess && <p className="note">내 지목: {byPid[guess]?.name}</p>}
