@@ -1175,7 +1175,7 @@ const step = (s) => console.log("▶", s);
   for (const p of PEOPLE) await tab(users[p.name], "결과");
   {
     const g = users["가나"];
-    await g.getByText("송년회에서 공개돼요").waitFor();
+    await g.locator(".target-name:visible", { hasText: "송년회에서 공개돼요" }).waitFor(); // 숨겨 둔 규칙 탭에도 같은 글자가 있다(배정에 따라 가나가 규칙 탭을 연 적이 있을 수 있다)
     await g.getByText(/지금 송년회에서 결과를 발표하고 있어요/).waitFor();
     assert.equal(await panel(g, "누가 누구의 마니또였을까").count(), 0);
     assert.equal(await panel(g, "그 밖의 기록").count(), 0);
