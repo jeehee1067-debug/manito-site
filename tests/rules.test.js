@@ -14,7 +14,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, increment, limit, orderBy, query,
-  runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch,
+  runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from "firebase/firestore";
 
 import { PROFILE_QUESTIONS, RULES_VERSION } from "../src/lib/constants.js";
@@ -2171,5 +2171,64 @@ describe("완료 되돌리기: 처음 운영자가 한 사람의 지금 열린 �
     await assertFails(resetSlot(admin(), "p001", "p002", 1)); // 지난 주차(마감)
     await setPhase(2, { week: 3 });
     await assertFails(resetSlot(admin(), "p001", "p002", 1));
+  });
+});
+
+// 미션 늦게 열어 주기(규칙 20261208, Admin.jsx LateOpen): 처음 운영자가 최종 지목 단계에 lateOpen/{사람}에 끝나는 시각을 적는다
+function openLate(db, pid, ms = 6 * 3600e3, more = {}) {
+  return setDoc(doc(db, "lateOpen", pid), { slot: 3, until: Timestamp.fromMillis(Date.now() + ms), at: serverTimestamp(), ...more });
+}
+const PRAISE_ONLY = { cardId: "praise", level: "praise", text: "올해의 칭찬 한 줄" };
+
+describe("미션 늦게 열어 주기: 최종 지목 단계에 한 사람만 3주차를 (규칙 20261208)", () => {
+  beforeEach(async () => { await seed({ admins: [ADMIN, CO] }); await setPhase(2, { week: 3, cluesReleased: 6 }); });
+
+  test("열어 준 사람은 3주차를 완료하고 쪽지를 더 보낼 수 있다(열기 전에는 안 된다)", async () => {
+    await assertFails(sendMission(p("p001"), 3)); // 최종 지목 단계: 미션은 마감
+    await assertSucceeds(openLate(admin(), "p001"));
+    await assertSucceeds(getDoc(doc(p("p001"), "lateOpen", "p001"))); // 본인은 자기 것을 읽는다(화면 안내)
+    await assertSucceeds(sendMission(p("p001"), 3, { message: "늦었지만 올해 정말 고마웠어요" }));
+    await assertSucceeds(sendNote(p("p001"), 3, 1));
+    const gm = (await getDoc(doc(admin(), "giverMissions", "p001"))).data();
+    if (gm.done?.["3"] !== true) throw new Error("3주차 완료 표시가 없다");
+  });
+
+  test("다른 사람·1주차·시각이 지난 뒤·닫은 뒤·다음 단계에는 안 된다", async () => {
+    await assertSucceeds(openLate(admin(), "p001"));
+    // 열어 주지 않은 사람은 카드 고르기도 안 된다
+    await assertFails(setDoc(doc(p("p002"), "giverMissions", "p002"), { choices: { 3: PRAISE_ONLY }, n: N }, { merge: true }));
+    await assertSucceeds(setDoc(doc(p("p001"), "giverMissions", "p001"), { choices: { 3: PRAISE_ONLY }, n: N }, { merge: true }));
+    await assertFails(sendMission(p("p001"), 1)); // 지난 주차는 열리지 않는다
+    await assertFails(sendMission(p("p001"), 2));
+    // 시각이 지난 기록
+    await put("lateOpen/p001", { slot: 3, until: Timestamp.fromMillis(Date.now() - 1000), at: Timestamp.now() });
+    await assertFails(sendMission(p("p001"), 3));
+    // 다시 열었다가 닫으면(지우면) 안 된다
+    await assertSucceeds(openLate(admin(), "p001"));
+    await assertSucceeds(deleteDoc(doc(admin(), "lateOpen", "p001")));
+    await assertFails(sendMission(p("p001"), 3));
+    // 마감 단계로 넘어가면 기록이 남아 있어도 안 된다
+    await put("lateOpen/p001", { slot: 3, until: Timestamp.fromMillis(Date.now() + 3600e3), at: Timestamp.now() });
+    await setPhase(3, { week: 3 });
+    await assertFails(sendMission(p("p001"), 3));
+  });
+
+  test("기록은 처음 운영자만, 최종 지목 단계에만, 48시간 안의 시각으로 쓰고, 본인과 운영자만 읽는다", async () => {
+    await assertFails(openLate(as(CO), "p001")); // 공동 운영자
+    await assertFails(openLate(p("p001"), "p001")); // 참여자 본인
+    await assertFails(openLate(admin(), "p001", 72 * 3600e3)); // 너무 먼 시각
+    await assertFails(openLate(admin(), "p001", -1000)); // 지난 시각
+    await assertFails(openLate(admin(), "p001", 3600e3, { slot: 2 }));
+    await assertFails(openLate(admin(), "p001", 3600e3, { memo: "x" }));
+    await assertFails(openLate(admin(), "nobody")); // 명단에 없는 사람
+    await assertSucceeds(openLate(admin(), "p001"));
+    await assertSucceeds(openLate(admin(), "p001", 3600e3)); // 시각 고치기
+    await assertFails(getDoc(doc(p("p002"), "lateOpen", "p001"))); // 남의 것
+    await assertFails(getDocs(collection(p("p001"), "lateOpen")));
+    await assertSucceeds(getDocs(collection(as(CO), "lateOpen")));
+    await assertFails(deleteDoc(doc(as(CO), "lateOpen", "p001")));
+    await assertFails(deleteDoc(doc(p("p001"), "lateOpen", "p001")));
+    await setPhase(1, { week: 3 });
+    await assertFails(openLate(admin(), "p002")); // 미션 진행 단계에는 필요 없다
   });
 });

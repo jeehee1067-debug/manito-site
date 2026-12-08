@@ -63,10 +63,21 @@ service cloud.firestore {
       return a.diff(b).affectedKeys().hasOnly([string(week())]) && !(string(week()) in a);
     }
 
+    // 미션 늦게 열어 주기(규칙 20261208, 사용자가 정함 12/8: 3주차 미션을 못 한 한 사람에게 "예외적으로 오늘 내로 할 수 있게"):
+    // 처음 운영자가 최종 지목 단계에 lateOpen/{그 사람}에 끝나는 시각(until)을 적어 두면, 그 사람만 그 시각 전까지
+    // 미션 진행 단계처럼 지금 주차(3주차)의 카드 고르기·완료 알림·쪽지를 쓸 수 있다(src/pages/Admin.jsx LateOpen).
+    // 주차 조건(slotOkWith의 int(s) == week(), deliveries의 slot == week())은 그대로라 1·2주차는 열리지 않는다.
+    function lateOpenDoc() { return /databases/$(database)/documents/lateOpen/$(myPid()); }
+    function lateOpen() {
+      return phase() == 2 && exists(lateOpenDoc()) && request.time < get(lateOpenDoc()).data.until;
+    }
+    // 미션을 쓸 수 있는 때: 미션 진행 단계, 또는 최종 지목 단계에 운영자가 따로 열어 준 사람
+    function missionTime() { return phase() == 1 || lateOpen(); }
+
     // 게시된 규칙의 버전 확인용. 운영 화면이 이 경로를 읽어 보고, 거부되면 "콘솔의 규칙이 예전 것"이라고 알려 준다.
     // 화면이 쓰는 경로·값의 모양을 바꿀 때 src/lib/constants.js의 RULES_VERSION과 같이 올린다.
     match /rulesVersion/{v} {
-      allow get: if isAdmin() && v == '20261203';
+      allow get: if isAdmin() && v == '20261208';
     }
 
     // ── 설정 ──────────────────────────────────────────────────────────────
@@ -503,7 +514,7 @@ service cloud.firestore {
     match /deliveries/{id} {
       allow read: if linked() && resource.data.receiverPid == myPid();
       allow read, delete: if isAdmin();
-      allow create: if linked() && phase() == 1
+      allow create: if linked() && missionTime()
         && request.resource.data.keys().hasOnly(['receiverPid', 'slot', 'kind', 'message', 'code', 'card', 'createdAt'])
         && request.resource.data.createdAt == request.time
         && request.resource.data.receiverPid == myReceiver()
@@ -631,8 +642,8 @@ service cloud.firestore {
     match /giverMissions/{pid} {
       allow read: if linked() && myPid() == pid;
       allow read: if isAdmin();
-      allow create: if linked() && myPid() == pid && phase() == 1 && missionsOk(pid, {});
-      allow update: if linked() && myPid() == pid && phase() == 1 && missionsOk(pid, resource.data);
+      allow create: if linked() && myPid() == pid && missionTime() && missionsOk(pid, {});
+      allow update: if linked() && myPid() == pid && missionTime() && missionsOk(pid, resource.data);
       // 중도 이탈 이어 붙이기: 빠진 사람에게 미리 "완료"한 주차를 되돌리기(--redo)와 그 되돌리기 취소. 완료 표시·쪽지 수만
       allow update: if handoverBatch() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'notes']);
       // 완료 되돌리기: 지금 열린 주차의 고른 카드·완료 표시만 지운다(쪽지 수는 그대로). 그 주차 코드가 인증됐으면 안 된다
@@ -826,6 +837,21 @@ service cloud.firestore {
 
     // 운영진 안내(중도 이탈로 대상·마니또가 바뀐 사람에게 띄우는 팝업, src/pages/HandoverPopup.jsx). tools/handover/handover.py가 쓴다.
     // { id, kind: "giver" | "receiver", fromSlot, redo, at } — 본인과 운영자만 읽는다(누구의 짝이 바뀌었는지 다른 사람에게 보이지 않게).
+    // 미션 늦게 열어 주기 기록(위 lateOpen()): 처음 운영자만 쓰고 지운다. 본인(화면에 "열렸어요"를 보이려고)과 운영자만 읽는다.
+    // 끝나는 시각은 지금부터 48시간 안(실수로 아주 먼 시각을 넣지 않게). 지나간 기록은 그대로 두어도 열리지 않는다.
+    match /lateOpen/{pid} {
+      allow get: if linked() && myPid() == pid;
+      allow read: if isAdmin();
+      allow create, update: if isOwner() && phase() == 2
+        && exists(/databases/$(database)/documents/roster/$(pid))
+        && request.resource.data.keys().hasOnly(['slot', 'until', 'at'])
+        && request.resource.data.slot == 3
+        && request.resource.data.until is timestamp
+        && request.resource.data.until > request.time
+        && request.resource.data.until < request.time + duration.value(48, 'h')
+        && request.resource.data.at == request.time;
+      allow delete: if isOwner();
+    }
     match /notices/{pid} {
       allow get: if linked() && myPid() == pid;
       allow read, write: if isAdmin();

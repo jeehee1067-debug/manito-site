@@ -2433,3 +2433,37 @@ test("결과 한눈에 표: 사람마다 짝·지목·응모권 내역·상, 합
   }
   assert.equal(resultRows(null, people).length, 0);
 });
+
+// ── 미션 늦게 열어 주기(lib/late.js, 규칙 20261208) ──
+import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateLabel, lateState, lateUntilProblem } from "../src/lib/late.js";
+
+test("늦게 열어 주기: 끝나는 시각 기본값·글자·확인, 고를 사람, 상태", () => {
+  const at = (h, m) => new Date(2026, 11, 8, h, m, 0, 0).getTime();
+  assert.equal(defaultLateUntil(at(13, 30)), at(23, 59), "기본은 오늘 23:59");
+  assert.equal(defaultLateUntil(at(23, 45)), at(23, 45) + 2 * 3600e3, "23:30이 지났으면 2시간 뒤");
+  assert.equal(lateLabel(at(23, 59)), "12/8 23:59");
+  assert.equal(lateLabel(at(9, 5)), "12/8 09:05");
+  const now = at(13, 0);
+  assert.equal(lateUntilProblem(at(23, 59), now), "");
+  assert.match(lateUntilProblem(0, now), /정해/);
+  assert.match(lateUntilProblem(at(12, 0), now), /지났어요/);
+  assert.match(lateUntilProblem(now + LATE_MAX_HOURS * 3600e3, now), /48시간 안/);
+  const rows = [
+    { giverPid: "a", left: false, slots: { 3: { done: false } } },
+    { giverPid: "b", left: false, slots: { 3: { done: true } } }, // 이미 완료
+    { giverPid: "c", left: true, slots: { 3: { done: false } } }, // 빠진 사람
+    { giverPid: "d", left: false, slots: { 3: { done: false } } }, // 가입 안 함
+  ];
+  assert.deepEqual(lateCandidates(rows, new Set(["a", "b", "c"])).map((r) => r.giverPid), ["a"]);
+  assert.equal(lateState(at(23, 59), false, now), "open");
+  assert.equal(lateState(at(12, 0), false, now), "over");
+  assert.equal(lateState(at(12, 0), true, now), "done");
+});
+
+test("늦게 열어 주기: 주차·시간 한도가 보안 규칙과 같고, 백업에 들어간다", () => {
+  const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const block = rules.slice(rules.indexOf("match /lateOpen/{pid}"));
+  assert.ok(block.includes(`request.resource.data.slot == ${LATE_SLOT}`), "규칙의 slot과 LATE_SLOT");
+  assert.ok(block.includes(`duration.value(${LATE_MAX_HOURS}, 'h')`), "규칙의 시간 한도와 LATE_MAX_HOURS");
+  assert.ok(BACKUP_COLS.includes("lateOpen"));
+});
