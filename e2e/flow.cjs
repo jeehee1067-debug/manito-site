@@ -958,13 +958,14 @@ const step = (s) => console.log("▶", s);
     assert.equal(await w2.locator(".level-pick").count(), 0, "마감된 주차는 난이도를 고를 수 없다");
     assert.equal(await w2.getByRole("button", { name: "미션 완료 알리기" }).count(), 0);
     assert.equal(await k.locator(".stamp.is-closed .stamp-state:visible", { hasText: "마감" }).count(), 1, "스탬프 2주차가 '마감'");
-    await panel(k, "3주차 공통 미션").locator(".deadline-line", { hasText: `3주차 미션 마감: ${weekDeadline(3).label}` }).waitFor();
+    // 안내 마감(12/8 11:00)이 지난 뒤에 돌리면 "마감 시각(…)이 지났어요"로 보인다(이 기기 시계 기준) — 둘 다 받는다
+    await panel(k, "3주차 공통 미션").locator(".deadline-line").filter({ hasText: /3주차 미션 마감(: | 시각\()/ }).filter({ hasText: weekDeadline(3).label }).waitFor();
     // 할 일 알림도 이번 주차(3주차)만 말한다
     await tab(k, "규칙");
     const bar = await k.locator(".reminder-bar").innerText();
     assert.match(bar, /3주차 미션을 아직 완료하지 않았어요/);
     assert.ok(!bar.includes("2주차 미션"), bar);
-    assert.ok(bar.includes(`${weekDeadline(3).label} 마감`), bar);
+    assert.ok(bar.includes(`${weekDeadline(3).label} 마감`) || bar.includes(`마감 시각(${weekDeadline(3).label})이 지났어요`), bar); // 안내 마감 뒤에 돌리면 뒤쪽 문구
     console.log(`  주차별 마감: 카타의 2주차 칸 '마감됐어요(${weekDeadline(2).label})', 3주차 칸 마감 시각, 할 일 알림은 3주차만`);
   }
   let daraHard = "";
