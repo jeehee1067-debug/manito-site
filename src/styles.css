@@ -520,7 +520,10 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 .avatar-mask {
   width: 140px; height: 140px; border: 3px solid var(--ink); border-radius: 12px; background: var(--paper-2);
   display: flex; align-items: center; justify-content: center; font-size: 64px; font-weight: 700; color: var(--ink-soft);
+  flex: 0 0 auto; /* 좁은 화면에서 옆의 글에 밀려 찌그러지지 않게(폴드 커버 화면) */
 }
+@media (max-width: 360px) { .avatar-mask { width: 96px; height: 96px; font-size: 44px; } }
+@media (max-width: 300px) { .avatar-mask { width: 64px; height: 64px; font-size: 32px; } .panel.target > div { min-width: 0; } .panel.target .target-name { font-size: 22px; -webkit-text-stroke-width: 4px; } }
 .target-name.masked { letter-spacing: 0.2em; color: var(--ink-soft); }
 .reveal-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
@@ -829,6 +832,16 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
   .pres-stage { padding: 58px 14px 12px; }
   .pres-group { padding: 8px 12px; }
   .pres-groups { gap: 10px; }
+}
+/* 폴드 커버처럼 아주 좁은 화면: 커피 쿠폰 장면의 한 주 5명이 한 줄에 들어가게 */
+@media (max-width: 420px) {
+  .pres-group .pres-row { gap: 6px 8px; }
+  .pres-group .avatar { height: 44px !important; }
+  .pres-group .pres-person { font-size: 14px; gap: 2px; }
+  /* 6등 20명이 안쪽 스크롤 없이 보이게 */
+  .pres-row.winners { max-height: 60vh; gap: 8px 12px; }
+  .pres-row.winners:not(.is-spot) .avatar { height: 48px !important; }
+  .pres-row.winners:not(.is-spot) .pres-person { font-size: 15px; gap: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pres-stage, .pop, .delay, .delay2, .drum, .pres-wall-inner, .board.big .board-bar i, .recap-frame, .recap-face, .recap-bar-track i { animation: none !important; }
