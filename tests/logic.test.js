@@ -2358,3 +2358,78 @@ test("6등 한 명씩 공개: 참여자 화면은 발표 화면이 남긴 수만
   assert.equal(onlineShown({ id: "end", t6n: 3 }, 20), 20, "다음 장면으로 넘어갔으면 모두");
   assert.equal(onlineShown(null, 20), 20);
 });
+
+// ── 휴대폰 "발표 따라 보기"와 결과 한눈에 표(12/8) ─────────────────────────────
+import { liveIndex } from "../src/lib/reveal.js";
+import { RESULT_COLUMNS, TICKET_COLUMNS, resultRows, sheetSummary, sortRows } from "../src/lib/resultSheet.js";
+import { toCsv as sheetCsv } from "../src/lib/backup.js";
+
+test("따라 보기: 휴대폰이 보일 장면은 운영자가 띄운 장면(view), 단 공개된 범위(step) 안에서만", () => {
+  const slides = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}` }));
+  assert.equal(liveIndex({ step: 4 }, slides, { total: 10, view: 4 }), 4);
+  assert.equal(liveIndex({ step: 4 }, slides, { total: 10, view: 2 }), 2, "운영자가 앞 장면으로 돌아가면 따라간다");
+  assert.equal(liveIndex({ step: 4 }, slides, { total: 10, view: 7 }), 4, "아직 공개하지 않은 장면은 보이지 않는다");
+  assert.equal(liveIndex({ step: 4 }, slides, { total: 10 }), 4, "view가 없는 예전 진행 표시는 공개된 마지막 장면");
+  assert.equal(liveIndex({ step: 4 }, slides, { total: 9, view: 2 }), 4, "장면 수가 다른(다른 집계의) 진행 표시는 믿지 않는다");
+  assert.equal(liveIndex({ step: 4 }, slides, null), 4);
+  assert.equal(liveIndex({ step: 99 }, slides, { total: 10, view: 99 }), 9);
+  assert.equal(liveIndex({}, slides, { total: 10, view: 3 }), 3, "step이 없는 예전 결과는 모두 공개된 것으로 본다");
+  assert.equal(liveIndex({ step: 0 }, [], null), 0);
+});
+
+test("결과 한눈에 표: 사람마다 짝·지목·응모권 내역·상, 합계와 엑셀 칸", () => {
+  const people = [{ pid: "A", name: "가", part: "1파트" }, { pid: "B", name: "나", part: "2파트" }, { pid: "C", name: "다", part: "1파트" }, { pid: "D", name: "라", part: "2파트" }];
+  const detail = (o) => ({ mission: 0, card: 0, cost: 0, entries: 0, comp: 0, hidden: 0, guess: 0, partBonus: 0, angel: 0, total: 0, assumed: 0, ...o });
+  const r = {
+    pairs: [{ giverPid: "A", receiverPid: "B" }, { giverPid: "B", receiverPid: "C" }, { giverPid: "C", receiverPid: "A" }],
+    tickets: { A: 9, B: 5, C: 0, D: 0 },
+    ticketDetail: {
+      A: detail({ mission: 3, card: 2, entries: 2, hidden: 2, total: 9 }),
+      B: detail({ mission: 2, entries: 2, guess: 1, total: 5, assumed: 1 }),
+      C: detail({ mission: 1, entries: 1, total: 0 }), // 수상 제외
+      D: detail({}),
+    },
+    guesses: { A: "C", B: "A", C: "A" }, noticed: { B: 2 },
+    titles: [{ key: "notes", label: "쪽지 장인", winners: ["A"] }], goldWinners: { 2: ["B"] }, angels: [{ angelPid: "B", done: 1 }],
+    tieBreak: {}, reviewRank: [{ receiverPid: "B", review: "고마워요", likes: 3 }],
+    draws: {},
+  };
+  let rows = resultRows(r, people);
+  const row = (pid) => rows.find((x) => x.pid === pid);
+  assert.equal(rows.length, 4);
+  assert.deepEqual([row("A").target, row("A").manito, row("A").guessName, row("A").guessed], ["나", "다", "다", "맞힘"]);
+  assert.deepEqual([row("B").guessed, row("B").noticed], ["맞힘", "2주차 추측부터"]);
+  assert.equal(resultRows({ ...r, noticed: { B: 4 } }, people).find((x) => x.pid === "B").noticed, "최종 지목에서");
+  assert.equal(new Set(RESULT_COLUMNS.map(([, label]) => label)).size, RESULT_COLUMNS.length, "엑셀 칸 이름이 겹치지 않는다");
+  assert.equal(row("C").guessed, "틀림");
+  assert.equal(row("D").guessed, "", "짝이 없는 사람(중도 이탈)은 지목 칸이 비어 있다");
+  assert.match(row("D").memo, /짝 없음/);
+  assert.match(row("C").memo, /0장/);
+  assert.match(row("B").memo, /인증 없이 인정된 미션 1건/);
+  assert.equal(row("A").prizeRank, "", "시상 전에는 상 칸이 비어 있다(2등도 추첨 숫자가 정해진 뒤에)");
+  assert.deepEqual([row("A").titles, row("B").coffee], ["쪽지 장인", "2주차"]);
+  assert.match(row("B").angel2, /수호천사/);
+  assert.deepEqual(sheetSummary(r, rows), { people: 4, holders: 2, slips: 14, drawn: false, finished: false, winners: 0 });
+  // 응모권 내역의 합이 합계와 같다(0장 처리된 사람 제외)
+  for (const x of rows.filter((y) => y.total > 0)) {
+    assert.equal(x.mission + x.card + x.cost + x.entries + x.comp + x.hidden + x.guess + x.partBonus + x.angel, x.total, x.name);
+  }
+  // 시상 뒤: 1등(종이) → 2등(응모권 순, 1등 제외) → 3등(후기)은 큰 상 우선
+  r.draws = { seed: "123456", grand: { winners: ["A"] }, t4: { winners: [] }, t5: { winners: [] }, t6: { winners: [] } };
+  rows = resultRows(r, people);
+  assert.deepEqual([row("A").prizeRank, row("A").prize], ["1등", "50만원 상품권"]);
+  assert.equal(row("B").prizeRank, "2등", "1등을 뺀 응모권 최다");
+  assert.equal(sheetSummary(r, rows).finished, true);
+  assert.deepEqual(sortRows(rows, "tickets").map((x) => x.pid).slice(0, 2), ["A", "B"]);
+  assert.deepEqual(sortRows(rows, "prize").map((x) => x.pid).slice(0, 2), ["A", "B"]);
+  assert.deepEqual(sortRows(rows, "name").map((x) => x.name), ["가", "나", "다", "라"]);
+  assert.deepEqual(sortRows(rows, "part").map((x) => x.pid), ["A", "C", "B", "D"]);
+  // 엑셀: 칸 이름이 줄의 값과 맞는다(없는 칸을 가리키지 않는다), 한글이 깨지지 않게 BOM
+  for (const cols of [TICKET_COLUMNS, RESULT_COLUMNS]) {
+    for (const [key] of cols) assert.ok(key in rows[0], `칸 ${key}`);
+    const csv = sheetCsv(sortRows(rows, "name"), cols);
+    assert.equal(csv.charCodeAt(0), 0xFEFF);
+    assert.equal(csv.trim().split("\r\n").length, 5);
+  }
+  assert.equal(resultRows(null, people).length, 0);
+});

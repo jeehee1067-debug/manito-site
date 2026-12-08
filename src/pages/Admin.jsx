@@ -22,6 +22,8 @@ import InviteMail, { ProfileMail, ReminderMail } from "./InviteMail.jsx";
 import { AUTO_ITEMS, CLAIM_MS, autoPlan, localInputToMs, msToLocalInput, nextDue } from "../lib/schedule.js";
 import { BACKUP_COLLECTIONS, BACKUP_DOCS, backupDocCount, buildBackup, messageRows, stamp, toCsv } from "../lib/backup.js";
 import { handoverItems } from "../lib/handover.js";
+import { saveFile } from "../lib/saveFile.js";
+import ResultSheet from "./ResultSheet.jsx";
 import { DELETE as HO_DELETE, planHandover, planUndo } from "../lib/handoverPlan.js";
 
 // Firestore 배치는 500건 제한이라 나눠서 커밋한다.
@@ -1753,17 +1755,6 @@ function ScheduleBox() {
   );
 }
 
-// 파일로 내려받기(브라우저가 저장한다. 서버로 보내지 않는다)
-function saveFile(name, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 // 백업 내려받기(사용자가 정함: "사람들이 보낸 메시지·기록을 전부 백업해서 송년회 때 돌아보는 자료로 정리하고 싶다").
 // 무료 요금제에는 자동 백업이 없다. 누르면 운영자가 읽을 수 있는 자료를 모두 한 번 읽어(전체 문서 수만큼 읽기가 든다) 두 파일을 만든다:
@@ -2826,6 +2817,7 @@ function Scoring() {
               : "파트가 입력되지 않아 없음"}</li>
           </ul>
         )}
+        {result && <ResultSheet r={result} mode="tickets" />}
         {result && <SlipSheet tickets={result.tickets || {}} roster={roster} />}
       </Panel>
     </>

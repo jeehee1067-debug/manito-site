@@ -1,25 +1,44 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { doc, onSnapshot, runTransaction, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { useApp, Loading } from "../App.jsx";
-import { LEVEL_LABEL, PHASE, SCHEDULE, isGoldCard } from "../lib/constants.js";
+import { APP_BUILD, LEVEL_LABEL, PHASE, SCHEDULE, isGoldCard } from "../lib/constants.js";
 import { GOLD_DRAW, PRIZES, TICKET_RULES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS, PRIZE_ORDER, drawOnline, resolvePrizes, verifyOnline } from "../lib/scoring.js";
-import { PROGRAM, angelIntro, buildSlides, onlineShown, revealedUpTo, stageInfo } from "../lib/reveal.js";
+import { PROGRAM, angelIntro, buildSlides, liveIndex, onlineShown, revealedUpTo, stageInfo } from "../lib/reveal.js";
 import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
 import { PresenterDeco } from "../xmas.jsx";
 import { Burst, Flash, FxLayer, Rain, Rays, fxSeen, markFx } from "./Fx.jsx";
+import ResultSheet from "./ResultSheet.jsx";
 
 const resultRef = () => doc(db, "results", "public");
 const stageRef = () => doc(db, "public", "stage");
 // 발표 화면이 넘긴 장면 번호를 남긴다(한 묶음): 결과 문서의 step(참여자 결과 탭이 그 장면까지 열린다) +
 // public/stage(휴대폰 맨 위 "송년회 진행 중 : 지금 차례 …" 줄과 "내 차례" 알림 — StageBar.jsx, lib/reveal.js stageInfo)
+// view: 운영자가 지금 보고 있는 장면(휴대폰 "따라 보기"가 이 장면을 그대로 보여 준다 — LiveView). 앞으로 넘길 때는 step과 같다.
 function saveStep(slides, i) {
   const b = writeBatch(db);
   b.update(resultRef(), { step: i });
-  b.set(stageRef(), { ...stageInfo(slides, i), at: serverTimestamp() });
+  b.set(stageRef(), { ...stageInfo(slides, i), view: i, build: APP_BUILD, at: serverTimestamp() });
   return b.commit();
+}
+// 이미 지나온 장면을 다시 띄울 때: 공개 범위(step)는 그대로 두고 휴대폰이 보는 장면만 바꾼다
+const saveView = (i) => setDoc(stageRef(), { view: i }, { merge: true });
+// 휴대폰 "따라 보기"(보기 전용)에서 장면을 그릴 때: 운영자 입력 칸을 숨기고, 6등은 발표 화면이 공개한 수만큼만 보인다
+const ViewerCtx = createContext(null);
+// 화면 켜 두기(따라 보는 동안 휴대폰이 저절로 꺼지지 않게). 지원하지 않는 브라우저에서는 아무 일도 없다
+function useWakeLock() {
+  useEffect(() => {
+    let lock = null, gone = false;
+    const ask = () => {
+      if (gone || document.visibilityState !== "visible" || !navigator.wakeLock?.request) return;
+      navigator.wakeLock.request("screen").then((l) => { if (gone) l.release().catch(() => {}); else lock = l; }).catch(() => {});
+    };
+    ask();
+    document.addEventListener("visibilitychange", ask);
+    return () => { gone = true; document.removeEventListener("visibilitychange", ask); lock?.release?.().catch(() => {}); };
+  }, []);
 }
 const rankWord = (p) => p.label.split(" ")[0]; // "6등 응모권 추첨" → "6등"
 // 한 장면에 여러 사람이 나올 때 캐릭터 크기: 사람이 많아도 큰 화면 한 장에 다 들어가게 줄인다. 0이면 이름만 보인다.
@@ -159,8 +178,10 @@ function PaperForm({ r, prize, res, left }) {
   const [msg, setMsg] = useState("");
   const people = useMemo(() => Object.entries(r.tickets || {}).filter(([, n]) => n > 0).map(([pid]) => pid)
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b), "ko")), [r.tickets, nameOf]);
+  // 화면 키보드 없이 고르기(아이패드로 넘길 때 키보드가 후보를 가릴 수 있다): 응모권이 있는 사람 모두를 이름순으로 펼친다
+  const [all, setAll] = useState(false);
   const word = q.trim();
-  const hits = word ? people.filter((pid) => nameOf(pid).includes(word)).slice(0, 8) : [];
+  const hits = word ? people.filter((pid) => nameOf(pid).includes(word)).slice(0, 8) : all ? people : [];
   async function add(pid) {
     setBusy(true);
     setMsg("");
@@ -173,9 +194,10 @@ function PaperForm({ r, prize, res, left }) {
       <div className="inline">
         <input className="pk-input name-input" value={q} onChange={(e) => { setQ(e.target.value); setMsg(""); }} placeholder="뽑힌 이름 입력" aria-label={`${rankWord(prize)} 뽑힌 이름`} autoComplete="off" disabled={busy} />
         <span className="small">{rankWord(prize)} 남은 자리 {left}</span>
+        <button type="button" className="pk-btn sm" aria-pressed={all} onClick={() => setAll(!all)}>{all ? "목록 닫기" : "목록에서 고르기"}</button>
       </div>
       {hits.length > 0 && (
-        <div className="inline name-hits">
+        <div className={all && !word ? "inline name-hits all" : "inline name-hits"}>
           {hits.map((pid) => (
             <button type="button" key={pid} className="pk-btn sm" disabled={busy} onClick={() => add(pid)}>
               {nameOf(pid)}{byPid?.[pid]?.part ? ` (${byPid[pid].part})` : ""} · {res ? r.tickets[pid] : ""}장
@@ -228,11 +250,31 @@ function Celebrate({ id, big = false }) {
   return <FxLayer><Flash y={28} soft={!big} /><Burst y={28} n={big ? 56 : 36} size={big ? 1.2 : 1} /><Rain at={0.3} n={big ? 54 : 30} times={big ? 3 : 1} /></FxLayer>;
 }
 
+// 목록으로 보는 휴대폰: 장면이 하나 넘어가면 잠깐(LIST_DELAY) 뒤에 연다 — "따라 보기"로 보는 옆 사람의 뜸 들이는 연출(실루엣·두구두구)보다
+// 이름이 먼저 뜨지 않게. 처음 열 때·여러 장면을 한꺼번에 건너뛸 때는 기다리지 않는다.
+const LIST_DELAY = 2000;
+function useLagged(value, ms) {
+  const [v, setV] = useState(value);
+  const lag = v > 0 && value === v + 1;
+  useEffect(() => {
+    if (!lag) { if (value !== v) setV(value); return undefined; }
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, v, lag, ms]);
+  return lag ? v : value;
+}
+
 export default function Reveal() {
   const { config, isAdmin, nameOf, myPid, myPart } = useApp();
   const [r, setR] = useState(undefined);
   const [check, setCheck] = useState(null); // 추첨 검증 결과
   const [presenting, setPresenting] = useState(false);
+  // 휴대폰 "따라 보기": 발표가 진행 중이면 결과 탭을 열 때 저절로 뜬다. "목록으로 보기"로 닫고 "발표 따라 보기"로 다시 연다.
+  // 발표가 이미 끝나 있으면 뜨지 않는다(송년회 뒤에 들어온 사람). 보던 중에 끝나면 마지막 장면까지는 따라간다.
+  const [liveClosed, setLiveClosed] = useState(false);
+  const sawLive = useRef(false);
+  const [dry, setDry] = useState(false); // 집계 단계의 미리 보기(아무것도 저장하지 않는다)
+  const [watching, setWatching] = useState(false); // 운영자·공동 운영자가 보기 전용으로 따라 볼 때
 
   useEffect(() => onSnapshot(resultRef(), (s) => setR(s.exists() ? s.data() : null), () => setR(null)), []);
   // 발표 화면이 남기는 진행 표시(public/stage — StageBar와 같은 문서라 읽기가 늘지 않는다): 6등을 한 명씩 공개할 때 지금까지 공개한 수
@@ -243,6 +285,8 @@ export default function Reveal() {
     return onSnapshot(stageRef(), (s) => setStage(s.exists() ? s.data() : null), () => setStage(null));
   }, [revealPhase]);
   const slides = useMemo(() => buildSlides(r, nameOf), [r, nameOf]);
+  // 참여자 화면은 운영자가 발표 화면에서 넘긴 장면까지만 보인다(발표보다 먼저 결과가 보이지 않게). 운영자는 모두 본다.
+  const upto = useLagged(r ? (isAdmin ? slides.length : revealedUpTo(r, slides)) : 0, LIST_DELAY);
 
   if (r === undefined) return <Loading />;
   if (!r) {
@@ -253,12 +297,23 @@ export default function Reveal() {
     );
   }
 
-  // 참여자 화면은 운영자가 발표 화면에서 넘긴 장면까지만 보인다(무대보다 먼저 결과가 보이지 않게). 운영자는 모두 본다.
-  const upto = isAdmin ? slides.length : revealedUpTo(r, slides);
   const shown = new Set(slides.slice(0, upto).map((s) => s.id));
   const pairOpen = (receiverPid) => slides.slice(0, upto).some((s) => s.type === "pairShow" && s.receiverPid === receiverPid);
   const allPairsOpen = shown.has("detective");
   const presentingNow = !isAdmin && upto < slides.length;
+  if (stage && stage.id !== "end") sawLive.current = true;
+  const liveReady = revealPhase && Boolean(stage) && stage.total === slides.length && r.step != null;
+  const showLive = liveReady && (isAdmin ? watching && !presenting : !liveClosed && (stage.id !== "end" || sawLive.current));
+  // 다른 기기에서 이미 발표를 넘기고 있을 수 있다: 두 기기에서 넘기면 진행이 꼬이므로 한 번 더 묻는다(이 기기에서 열었던 적이 있으면 묻지 않는다)
+  const openPresenter = () => {
+    let mine = false;
+    try { mine = sessionStorage.getItem("manito:presenter") === "1"; } catch { /* 저장소를 못 쓰는 기기 */ }
+    if (!mine && stage && (r.step ?? 0) > 0
+      && !window.confirm(`이미 발표가 진행 중이에요(${Math.min((r.step ?? 0) + 1, slides.length)} / ${slides.length}번째 장면).\n\n다른 기기에서 넘기고 있다면 이 기기에서는 열지 마세요. 두 기기에서 넘기면 진행이 꼬여요.\n보기만 하려면 "보기 전용으로 따라 보기"를 누르세요.\n\n이 기기에서 이어서 진행할까요?`)) return;
+    try { sessionStorage.setItem("manito:presenter", "1"); } catch { /* 이번에만 */ }
+    setWatching(false);
+    setPresenting(true);
+  };
 
   const myManito = r.pairs.find((p) => p.receiverPid === myPid)?.giverPid;
   const mine = myPid ? r.ticketDetail?.[myPid] : null;
@@ -276,7 +331,7 @@ export default function Reveal() {
   const view = shown.has("refill") ? final : resolvePrizes({ ...input, withGrand: false });
   const started = final.seed != null;
   const hasReview = input.reviews.length > 0;
-  // 6등: 큰 화면에서 한 명씩 공개하는 동안에는 공개된 사람까지만(운영자는 모두)
+  // 6등: 발표 화면에서 한 명씩 공개하는 동안에는 공개된 사람까지만(운영자는 모두)
   const t6Open = final.t6 ? final.t6.slice(0, isAdmin ? final.t6.length : onlineShown(stage, final.t6.length)) : [];
   const t6Done = Boolean(final.t6) && t6Open.length === final.t6.length;
   // 1등부터 6등까지 한 줄씩. 참여자에게는 발표된 것만 보인다(운영자는 모두)
@@ -358,25 +413,45 @@ export default function Reveal() {
   return (
     <>
       {presenting && <Presenter r={r} slides={slides} onClose={() => setPresenting(false)} />}
+      {dry && <Presenter r={r} slides={slides} onClose={() => setDry(false)} dry />}
+      {showLive && <LiveView r={r} slides={slides} stage={stage} onClose={() => (isAdmin ? setWatching(false) : setLiveClosed(true))} />}
     <div className="reveal-page">
 
       {isAdmin && config.phase === PHASE.REVEAL && (
         <Panel title="발표 화면">
           <p className="small">
-            송년회 큰 화면에 띄우는 발표 화면이에요. 장면을 넘기면 참여자 휴대폰의 결과 탭도 같은 장면까지만 열려요(큰 화면보다 먼저 결과가 보이지 않게).
-            휴대폰 맨 위에는 "송년회 진행 중 : 지금 차례 …" 줄이 뜨고, 짝 공개 때는 카드를 들고 일어날 사람에게 "내 차례" 알림이 떠요.
+            송년회를 진행하는 화면이에요(<b>넘기는 기기 한 대에서만</b> 여세요). 장면을 넘기면 참여자 휴대폰의 결과 탭이 같은 장면을 그대로 따라 보여 줘요("발표 따라 보기").
+            짝 공개 때는 카드를 들고 일어날 사람에게 "내 차례" 알림이 떠요. 참여자는 사이트에 로그인해 열어 두어야 보여요.
             지금 참여자에게 열린 장면: {Math.min((r.step ?? slides.length - 1) + 1, slides.length)} / {slides.length}
           </p>
           <div className="inline">
-            <button className="pk-btn gold" onClick={() => setPresenting(true)}>발표 화면 열기</button>
+            <button className="pk-btn gold" onClick={openPresenter}>발표 화면 열기</button>
+            {liveReady && <button className="pk-btn sm" onClick={() => setWatching(true)}>보기 전용으로 따라 보기</button>}
             <button className="pk-btn sm" onClick={() => window.confirm("발표 화면 없이 참여자에게 모든 결과를 한 번에 보일까요?") && saveStep(slides, slides.length - 1)}>발표 없이 모두 공개</button>
           </div>
         </Panel>
       )}
 
+      {isAdmin && (
+        <Panel title="결과 표 (운영자용)">
+          <ResultSheet r={r} mode="final" />
+        </Panel>
+      )}
+
+      {isAdmin && config.phase === PHASE.SCORING && (
+        <Panel title="발표 화면 미리 보기">
+          <p className="small">
+            내일 넘길 발표 화면을 지금 자료로 미리 넘겨 볼 수 있어요. <b>아무것도 저장하지 않고 참여자에게도 보이지 않아요</b>(참여자는 공개 단계 전에는 결과를 읽을 수 없어요).
+            짝·응모권이 그대로 나오니 옆 사람이 볼 수 없는 곳에서 여세요. 시상 장면은 추첨 전 모습으로 나와요. 다시 집계하면 내용이 바뀌어요.
+          </p>
+          <button className="pk-btn gold" onClick={() => setDry(true)}>미리 보기 열기 (저장 안 함)</button>
+        </Panel>
+      )}
+
       {presentingNow && (
         <Dialogue speaker="운영진" tone="gold">
-          지금 송년회에서 결과를 발표하고 있어요! 큰 화면에 나온 것부터 여기에 보여요. ({upto} / {slides.length})
+          지금 송년회에서 결과를 발표하고 있어요! 발표한 것부터 여기에 보여요. ({upto} / {slides.length})
+          {liveReady && liveClosed && <> <button type="button" className="pk-btn sm gold" onClick={() => setLiveClosed(false)}>▶ 발표 따라 보기</button></>}
         </Dialogue>
       )}
 
@@ -444,7 +519,7 @@ export default function Reveal() {
             {(() => {
               const mineP = prizeOf(final, myPid) || (t6Open.includes(myPid) ? ONLINE_PRIZE : null);
               if (mineP) return `축하해요! ${nameOf(myPid)}님은 ${mineP.label}에 뽑혔어요.`;
-              return t6Done ? "이번에는 뽑히지 않았어요. 3주 동안 수고하셨어요!" : `지금 ${rankWord(ONLINE_PRIZE)}을 한 명씩 뽑고 있어요. 큰 화면을 봐 주세요!`;
+              return t6Done ? "이번에는 뽑히지 않았어요. 3주 동안 수고하셨어요!" : `지금 ${rankWord(ONLINE_PRIZE)}을 한 명씩 뽑고 있어요!`;
             })()}
           </p>
         )}
@@ -545,19 +620,21 @@ function PartBoardList({ r, myPart, showWinner = true, big = false }) {
   );
 }
 
-// ── 발표 화면(운영자, 큰 화면용) ────────────────────────────────────────────────
+// ── 발표 화면(운영자가 넘기는 화면) ────────────────────────────────────────────────
 // → / Space / PageDown: 다음, ← / PageUp: 이전, F: 전체 화면. 닫기는 버튼으로만(닫으면 운영자 화면에 모든 결과가 보여서, 실수로 닫히지 않게 Esc로는 닫지 않는다).
 // 넘긴 장면 번호를 results/public.step에 남긴다(가장 멀리 간 장면). 참여자 결과 탭은 그 장면까지만 열린다.
-// 무대에서는 이름이 잠깐 뒤에 나오므로(짝·2등·3등), 휴대폰에 먼저 보이지 않게 그만큼 늦게 남긴다.
-// 종이 추첨·6등 장면은 현장에서 뽑아 입력하는 것이 곧 발표라 바로 남긴다.
+// 큰 화면 없이 각자 휴대폰으로 본다(사용자가 정함, 12/8: "아이패드는 나만 보고 … 폰에서 보는 게 사실상 다야").
+// 그래서 장면을 넘기면 곧바로(SAVE_DELAY) 남기고, 휴대폰 "따라 보기"(LiveView)가 같은 장면을 뜸 들이는 연출까지 그대로 보여 준다.
 const T6_GAP_MS = 3000; // 6등: 한 명씩 공개하는 간격(사용자가 정함, 12/7: "약 3초 간격으로 한 명씩")
-// 2·3등은 두구두구(BEST_SUS)가 끝난 뒤에 이름이 나오므로 조금 더 늦게 남긴다.
 const PAIR_SUS = 1; // 짝 공개: 실루엣으로 뜸 들이는 시간(초)
 const BEST_SUS = 1.8; // 2등: 두구두구 시간(초)
-const revealDelay = (slide) => (["paper", "refill", "online", "drawGo"].includes(slide.type) ? 300 : ["best", "bestReview"].includes(slide.type) ? 2600 : 1800);
-function Presenter({ r, slides, onClose }) {
+const SAVE_DELAY = 250; // 장면을 넘긴 뒤 휴대폰에 알리기까지(빠르게 여러 번 넘기면 마지막 장면만 쓴다)
+const SLOW_MS = 3000; // 휴대폰에 알리는 저장이 이만큼 답이 없으면 발표 화면에 알린다(운영자 기기의 인터넷이 끊겼을 때 — 휴대폰이 유일한 화면이라 모르고 넘기면 안 된다)
+const DRY_CTX = { stage: null, dry: true };
+function Presenter({ r, slides, onClose, dry = false }) {
   const { nameOf } = useApp();
-  const [i, setI] = useState(() => Math.min(r.step ?? 0, slides.length - 1));
+  useWakeLock(); // 넘기는 기기(아이패드)도 진행 중에 화면이 꺼지지 않게
+  const [i, setI] = useState(() => (dry ? 0 : Math.min(r.step ?? 0, slides.length - 1)));
   const [auto, setAuto] = useState(false);
   const rootRef = useRef(null);
   const slide = slides[i];
@@ -567,7 +644,7 @@ function Presenter({ r, slides, onClose }) {
   // 이 장면에서 할 일이 남았으면 다음으로 넘어가지 않는다(숫자 정하기, 종이로 뽑힌 이름 입력, 겹친 자리 다시 뽑기).
   // 자리를 비워 둔 채 넘어가야 하면 "비워 두고 넘어가기"를 누른다.
   const [skipped, setSkipped] = useState(() => new Set());
-  const todo = slide.type === "drawGo" ? (started ? "" : "\"시상 시작\"을 눌러야 다음 장면으로 넘어가요")
+  const todo = dry ? "" : slide.type === "drawGo" ? (started ? "" : "\"시상 시작\"을 눌러야 다음 장면으로 넘어가요")
     : slide.type === "paper" && !res.t6 && res.open[slide.prize.key] > 0 && (slide.prize === PRIZES.grand || res.grand.length === 0) ? `${rankWord(slide.prize)} ${res.open[slide.prize.key]}자리를 더 입력해야 넘어가요`
       : slide.type === "refill" && !res.t6 && PAPER_TIERS.some((t) => res.open[t.key] > 0) ? "비게 된 자리를 다시 뽑아 입력해야 넘어가요"
         : "";
@@ -576,10 +653,22 @@ function Presenter({ r, slides, onClose }) {
   const go = (d) => { if (d > 0 && mustDraw) return; setI((x) => Math.max(0, Math.min(last, x + d))); };
 
   // 발표 화면을 열면 지금 장면을 휴대폰 "지금 차례" 줄에 한 번 남긴다(첫 장면 "오늘의 식순"은 장면 번호가 0이라 아래에서는 남기지 않는다)
-  useEffect(() => { if (i >= (r.step ?? 0)) saveStep(slides, i).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const sent = useRef(-1); // 휴대폰에 마지막으로 알린 장면(같은 장면을 두 번 쓰지 않게 — 쓸 때마다 휴대폰 수만큼 읽기가 든다)
+  // 휴대폰에 전달됐는지: ok / wait(보내는 중) / slow(SLOW_MS 넘게 답이 없음 — 인터넷이 끊기면 저장은 기다렸다가 다시 이어지면 간다) / fail(거부됨)
+  const [sync, setSync] = useState("ok");
+  const seq = useRef(0);
+  const push = (p) => {
+    const id = ++seq.current;
+    setSync("wait");
+    const slow = setTimeout(() => { if (seq.current === id) setSync("slow"); }, SLOW_MS);
+    p.then(() => { clearTimeout(slow); if (seq.current === id) setSync("ok"); }, () => { clearTimeout(slow); if (seq.current === id) setSync("fail"); });
+  };
+  const resend = () => { sent.current = i; push(i >= (r.step ?? 0) ? saveStep(slides, i) : saveView(i)); };
+  useEffect(() => { if (!dry && i >= (r.step ?? 0)) { sent.current = i; push(saveStep(slides, i)); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (i <= (r.step ?? -1)) return undefined;
-    const t = setTimeout(() => saveStep(slides, i).catch(() => {}), revealDelay(slide));
+    if (dry || sent.current === i) return undefined;
+    const fresh = i > (r.step ?? -1);
+    const t = setTimeout(() => { sent.current = i; push(fresh ? saveStep(slides, i) : saveView(i)); }, SAVE_DELAY);
     return () => clearTimeout(t);
   }, [i, r.step]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -608,8 +697,9 @@ function Presenter({ r, slides, onClose }) {
   const chip = slide.sec > 0 && !["intro", "chainIntro", "section"].includes(slide.type) ? PROGRAM.find((p) => p.n === slide.sec) : null;
   // 추첨한 뒤 발표가 끝나기 전에 닫으면 운영자 화면(결과 탭)에 아직 발표하지 않은 당첨자까지 보인다
   const close = () => {
-    if (started && i < last && !window.confirm("발표 화면을 닫을까요?\n\n닫으면 이 화면(운영자 결과 탭)에 아직 발표하지 않은 당첨자까지 모두 보여요. 큰 화면에 띄워 둔 상태라면 발표를 마친 뒤에 닫아 주세요.")) return;
-    if (i > (r.step ?? -1)) saveStep(slides, i).catch(() => {}); // 늦게 남기려던 장면 번호를 닫기 전에 남긴다
+    if (dry) { onClose(); return; }
+    if (started && i < last && !window.confirm("발표 화면을 닫을까요?\n\n닫으면 이 화면(운영자 결과 탭)에 아직 발표하지 않은 당첨자까지 모두 보여요. 옆 사람이 볼 수 있다면 발표를 마친 뒤에 닫아 주세요.")) return;
+    if (i > (r.step ?? -1) && sent.current !== i) saveStep(slides, i).catch(() => {}); // 늦게 남기려던 장면 번호를 닫기 전에 남긴다
     onClose();
   };
 
@@ -618,9 +708,13 @@ function Presenter({ r, slides, onClose }) {
       <PresenterDeco />
       {chip && <div className="pres-sec-chip"><span className="pres-num">{chip.n}</span>{chip.title}</div>}
       <div className="pres-stage" key={slide.id}>
-        <Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} />
+        {dry ? <ViewerCtx.Provider value={DRY_CTX}><Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} /></ViewerCtx.Provider>
+          : <Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} />}
       </div>
-      <div className={mustDraw ? "pres-controls need" : "pres-controls"}>
+      <div className={mustDraw || sync === "slow" || sync === "fail" ? "pres-controls need" : "pres-controls"}>
+        {dry && <span className="small">미리 보기 · 저장 안 함</span>}
+        {sync === "slow" && <span className="small pres-sync" role="alert">⚠ 휴대폰에 아직 전달되지 않았어요. 이 기기의 인터넷 연결을 확인해 주세요(이어지면 저절로 전달돼요)</span>}
+        {sync === "fail" && <><span className="small pres-sync" role="alert">⚠ 휴대폰에 전달하지 못했어요</span><button className="pk-btn sm gold" onClick={resend}>다시 보내기</button></>}
         <button className="pk-btn sm" onClick={() => go(-1)} disabled={i === 0}>◀ 이전</button>
         <span className="small">{i + 1} / {slides.length}</span>
         <button className="pk-btn main" onClick={() => go(1)} disabled={i === last || mustDraw}>다음 ▶</button>
@@ -636,6 +730,33 @@ function Presenter({ r, slides, onClose }) {
         <button className="pk-btn sm ghost" onClick={close}>닫기</button>
       </div>
     </div>
+  );
+}
+
+// 휴대폰 "따라 보기"(보기 전용): 운영자가 지금 띄운 장면을 발표 화면과 같은 모양으로 보여 준다(이펙트 포함).
+// 장면은 public/stage.view(공개된 범위 안에서), 내용은 results/public. 넘기는 단추는 없다.
+function LiveView({ r, slides, stage, onClose }) {
+  const { nameOf } = useApp();
+  useWakeLock();
+  const i = liveIndex(r, slides, stage);
+  const slide = slides[i];
+  const pairCount = slides.filter((x) => x.type === "pairShow").length;
+  const chip = slide.sec > 0 && !["intro", "chainIntro", "section"].includes(slide.type) ? PROGRAM.find((x) => x.n === slide.sec) : null;
+  const ctx = useMemo(() => ({ stage }), [stage]);
+  return (
+    <ViewerCtx.Provider value={ctx}>
+      <div className="presenter is-viewer" role="dialog" aria-label="발표 따라 보기">
+        <PresenterDeco />
+        {chip && <div className="pres-sec-chip"><span className="pres-num">{chip.n}</span>{chip.title}</div>}
+        <div className="pres-stage" key={slide.id}>
+          <Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} />
+        </div>
+        <div className="pres-controls viewer">
+          <span className="small"><span className="stage-live" aria-hidden="true" /> 발표 따라 보는 중 · {i + 1} / {slides.length}</span>
+          <button className="pk-btn sm" onClick={onClose}>목록으로 보기</button>
+        </div>
+      </div>
+    </ViewerCtx.Provider>
   );
 }
 
@@ -1091,6 +1212,7 @@ function Slide({ r, slide, nameOf, pairCount }) {
 
 // 시상 시작 장면: "시상 시작"을 누르면 사이트가 추첨 숫자를 고른다. 이 숫자로 2등 동점을 가르고 6등을 사이트가 뽑는다(한 번 정하면 바꿀 수 없다).
 function DrawGoSlide({ r }) {
+  const viewer = useContext(ViewerCtx);
   const seed = r.draws?.seed;
   return (
     <div className="pres-center wide">
@@ -1108,7 +1230,7 @@ function DrawGoSlide({ r }) {
             <p className="pres-note">추첨 숫자는 사이트가 {rankWord(ONLINE_PRIZE)}을 뽑을 때(그리고 {rankWord(PRIZES.bestManito)}이 응모권·공감까지 같을 때) 쓰는 무작위 숫자예요. 결과 탭에서 누구나 다시 계산해 볼 수 있어요.</p>
           </>
         )
-        : <StartDraw />}
+        : viewer ? <p className="pres-sub gold pop">곧 시상을 시작해요!</p> : <StartDraw />}
     </div>
   );
 }
@@ -1155,6 +1277,7 @@ function WinnerRow({ r, prize, pids, nameOf, removable, slots = 0, fresh = [], s
 // 종이 추첨 장면(1·4·5등): 통에서 뽑은 이름을 읽고 운영자가 입력한다. 입력하면 참여자 휴대폰에도 바로 보인다.
 // 4·5등 장면은 1등을 뽑기 전 모습 그대로 둔다(1등과 겹쳐 비게 된 자리는 "겹친 자리 다시 채우기" 장면에서 뽑는다).
 function PaperSlide({ r, prize, nameOf }) {
+  const viewer = useContext(ViewerCtx);
   const input = prizeInput(r);
   const res = resolvePrizes(input);
   const isGrand = prize === PRIZES.grand;
@@ -1176,14 +1299,15 @@ function PaperSlide({ r, prize, nameOf }) {
       {isGrand && list.length > 0 && <FxLayer><Rain n={54} loop /></FxLayer>}
       <p className="pres-kicker">{prize.prize} · {prize.count}명</p>
       <h1 className="pres-title">{prize.label}</h1>
-      {res.seed == null ? <p className="pres-sub">아직 시상 전이에요. "시상·추첨" 장면에서 숫자를 먼저 정해 주세요.</p> : (
+      {res.seed == null ? <p className="pres-sub">{viewer ? "아직 시상 전이에요." : "아직 시상 전이에요. \"시상·추첨\" 장면에서 숫자를 먼저 정해 주세요."}</p> : (
         <>
           <p className="pres-sub">
             {isGrand ? "통에서 이름 종이 한 장! 이미 다른 상을 받은 사람이 뽑혀도 1등이에요(그 자리는 다시 채워요)." : "통에서 이름 종이를 뽑아요. 이미 상을 받은 사람이 나오면 다시 뽑아요."}
           </p>
-          {list.length > 0 && <WinnerRow r={r} prize={prize} pids={list} nameOf={nameOf} removable={canEdit} fresh={fx.pids} spot={isGrand} />}
+          {list.length > 0 && <WinnerRow r={r} prize={prize} pids={list} nameOf={nameOf} removable={canEdit && !viewer} fresh={fx.pids} spot={isGrand} />}
           {overlap && <p className="pres-sub pop">{nameOf(res.grand[0])}님은 {rankWord(overlap)} 수상자였어요 → 1등만 받고, {rankWord(overlap)} 한 자리는 다음 장면에서 다시 채워요</p>}
-          {canEdit && <PaperForm r={r} prize={prize} res={res} left={res.open[prize.key]} />}
+          {canEdit && !viewer && <PaperForm r={r} prize={prize} res={res} left={res.open[prize.key]} />}
+          {viewer && canEdit && res.open[prize.key] > 0 && <p className="pres-sub gold">통에서 뽑는 중… ({list.length} / {prize.count})</p>}
         </>
       )}
     </div>
@@ -1193,6 +1317,7 @@ function PaperSlide({ r, prize, nameOf }) {
 // 겹친 자리 다시 채우기: 1등이 2~5등과 겹쳤으면 그 자리를 채운다. 2등은 다음 순위, 3등은 다음 후기가 자동으로 올라오고,
 // 4·5등은 종이를 더 뽑아 입력한다. 2·3등으로 올라간 사람이 4·5등이었다면 그 자리도 다시 뽑는다.
 function RefillSlide({ r, nameOf }) {
+  const viewer = useContext(ViewerCtx);
   const input = prizeInput(r);
   const res = resolvePrizes(input);
   const before = resolvePrizes({ ...input, withGrand: false });
@@ -1221,11 +1346,11 @@ function RefillSlide({ r, nameOf }) {
                   <li key={x.prize.key}>
                     {x.prize.label}: {x.out.length ? `${x.out.map(up).join(", ")} → ` : ""}
                     {x.added.length > 0 && <b>{x.added.map(nameOf).join(", ")}님이 새로 뽑혔어요 </b>}
-                    {x.open > 0 && `종이를 ${x.open}장 더 뽑아 주세요`}
+                    {x.open > 0 && (viewer ? `종이를 ${x.open}장 더 뽑아요` : `종이를 ${x.open}장 더 뽑아 주세요`)}
                   </li>
                 ))}
               </ul>
-              {slots.filter((x) => x.open > 0).map((x) => <PaperForm key={x.prize.key} r={r} prize={x.prize} res={res} left={x.open} />)}
+              {!viewer && slots.filter((x) => x.open > 0).map((x) => <PaperForm key={x.prize.key} r={r} prize={x.prize} res={res} left={x.open} />)}
             </>
           )}
     </div>
@@ -1235,6 +1360,7 @@ function RefillSlide({ r, nameOf }) {
 // 6등 사이트 추첨: 추첨 숫자(사이트가 고른 무작위 숫자)와 응모권 표로, 1~5등을 받은 사람을 빼고 뽑는다. 뽑으면 각자 휴대폰 결과 탭에서 확인한다.
 // 이름이 잠깐 돌아가는 것은 연출이고, 당첨자는 버튼을 누르는 순간 정해져 저장된다.
 function OnlineSlide({ r, prize, nameOf }) {
+  const viewer = useContext(ViewerCtx);
   const res = resolvePrizes(prizeInput(r));
   const drawn = res.t6;
   const openLeft = res.open[PRIZES.grand.key] + PAPER_TIERS.reduce((n, t) => n + res.open[t.key], 0);
@@ -1242,8 +1368,11 @@ function OnlineSlide({ r, prize, nameOf }) {
   const why = res.seed == null ? "\"시상을 시작합니다!\" 장면에서 시상 시작을 먼저 눌러 주세요." : "아직 입력하지 않은 1~5등 자리가 있어요. 앞 장면에서 입력하거나, 아래 \"빈 자리를 비워 둔 채 뽑기\"를 눌러 주세요.";
   // 한 명씩 공개: 이 장면에서 방금 뽑았을 때만(live). 이미 뽑혀 있던 화면(다시 들어온 경우)은 바로 모두 보인다
   const total = drawn ? drawn.length : 0;
-  const [live] = useState(!drawn);
-  const [n, setN] = useState(total); // 지금까지 공개한 수
+  // 따라 보기(휴대폰): 발표 화면이 공개한 수(public/stage.t6n)만큼만. 이 장면을 처음 봤을 때 다 나와 있었으면 연출 없이 모두 보인다
+  const seen = viewer ? onlineShown(viewer.stage, total) : null;
+  const [live] = useState(viewer ? !drawn || seen < total : !drawn);
+  const [own, setN] = useState(total); // 지금까지 공개한 수(발표 화면)
+  const n = viewer ? seen : own;
   const [flash, setFlash] = useState("");
   const pool = useMemo(() => Object.entries(r.tickets || {}).filter(([pid, k]) => k > 0 && !res.taken.has(pid)).map(([pid]) => pid), [r.tickets, r.draws]); // eslint-disable-line react-hooks/exhaustive-deps
   const isDrawn = Boolean(drawn);
@@ -1252,15 +1381,15 @@ function OnlineSlide({ r, prize, nameOf }) {
     if (!revealing) return undefined;
     const names = [...new Set([...pool, ...drawn.slice(n)])]; // 돌아가는 이름: 아직 공개 안 된 사람들
     const t = setInterval(() => setFlash(names[Math.floor(Math.random() * names.length)]), 90);
-    const stop = setTimeout(() => setN((x) => x + 1), T6_GAP_MS);
+    const stop = viewer ? null : setTimeout(() => setN((x) => x + 1), T6_GAP_MS);
     return () => { clearInterval(t); clearTimeout(stop); };
   }, [revealing, n]); // eslint-disable-line react-hooks/exhaustive-deps
   // 휴대폰 결과 탭도 같은 만큼만 보이게(public/stage.t6n — lib/reveal.js onlineShown)
   // 다시 들어온 화면(모두 보임)도 남긴다: 한 명씩 공개하다 장면을 떠났다 돌아와도 휴대폰이 중간에 멈춰 있지 않게
   useEffect(() => {
-    if (!isDrawn) return;
+    if (!isDrawn || viewer) return;
     setDoc(stageRef(), { t6n: Math.min(n, total) }, { merge: true }).catch(() => {});
-  }, [isDrawn, n, total]);
+  }, [isDrawn, n, total]); // eslint-disable-line react-hooks/exhaustive-deps
   const shownN = isDrawn ? Math.min(n, total) : 0;
   const fx = useAdded(drawn ? drawn.slice(0, shownN) : []);
   return (
@@ -1273,18 +1402,18 @@ function OnlineSlide({ r, prize, nameOf }) {
       {!drawn && (
         <>
           <p className="pres-sub">1~5등을 받은 사람을 빼고 사이트가 무작위로 뽑아요(응모권이 많을수록 잘 뽑혀요). 한 명씩 공개합니다!</p>
-          <OnlineForm ready={res.seed != null && (openLeft === 0 || force)} why={why} />
-          {res.seed != null && openLeft > 0 && !force && <button className="text-btn" onClick={() => setForce(true)}>1~5등 빈 자리 {openLeft}곳을 비워 둔 채 뽑기</button>}
+          {viewer ? <p className="pres-sub gold pop">곧 뽑아요!</p> : <OnlineForm ready={res.seed != null && (openLeft === 0 || force)} why={why} />}
+          {!viewer && res.seed != null && openLeft > 0 && !force && <button className="text-btn" onClick={() => setForce(true)}>1~5등 빈 자리 {openLeft}곳을 비워 둔 채 뽑기</button>}
         </>
       )}
       {drawn && (
         <>
           {revealing
             ? <p className="pres-spin sm"><span className="pres-count">{shownN + 1} / {total}</span> {flash ? nameOf(flash) : "…"}</p>
-            : total > 0 && <p className="pres-sub gold">휴대폰 결과 탭에서 내 이름을 확인하세요</p>}
+            : total > 0 && <p className="pres-sub gold">{total}명이 뽑혔어요! 결과 탭 목록에서도 다시 볼 수 있어요</p>}
           {total > 0 && <WinnerRow r={r} prize={prize} pids={drawn.slice(0, shownN)} nameOf={nameOf} slots={total - shownN} fresh={live ? fx.pids : []} />}
           {total === 0 && <p className="pres-sub">당첨자 없음 (응모권이 있는 사람이 앞에서 모두 받았어요)</p>}
-          {revealing && <button type="button" className="text-btn pres-manual" onClick={() => setN(total)}>남은 {total - shownN}명 한꺼번에 보기</button>}
+          {revealing && !viewer && <button type="button" className="text-btn pres-manual" onClick={() => setN(total)}>남은 {total - shownN}명 한꺼번에 보기</button>}
         </>
       )}
     </div>

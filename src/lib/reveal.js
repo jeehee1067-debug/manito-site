@@ -91,7 +91,7 @@ export function buildSlides(r, nameOf) {
  *     ask   = "누구의 마니또는?" 장면의 주인공(원의 첫 사람)
  *     shown = 방금 마니또로 공개됐고, 다음 차례의 주인공(다음 "누구의 마니또는?" 장면에서도 같은 알림으로 둔다)
  *     last  = 방금 마니또로 공개됐고, 원이 닫힘(그 원의 첫 주인공이 마지막 카드를 받는다)
- * 짝 공개 장면이 열린 뒤에만 쓰므로, 여기에 든 이름은 이미 큰 화면에 나온 것뿐이다.
+ * 짝 공개 장면이 열린 뒤에만 쓰므로, 여기에 든 이름은 이미 발표된 것뿐이다.
  */
 export function stageInfo(slides, i) {
   const s = slides[i];
@@ -124,7 +124,17 @@ export function revealedUpTo(r, slides) {
   return Math.min(r.step + 1, slides.length);
 }
 
-// 6등 사이트 추첨은 큰 화면에서 한 명씩 공개한다(사용자가 정함, 12/7: "약 3초 간격으로 한 명씩").
+// 휴대폰 "따라 보기"가 보여 줄 장면 번호: 운영자가 지금 띄운 장면(public/stage.view). 공개된 범위(results/public.step)를 넘지 않는다.
+// 진행 표시가 없거나 장면 수가 다르면(다른 결과의 것) 공개된 마지막 장면.
+export function liveIndex(r, slides, stage) {
+  const last = slides.length - 1;
+  if (last < 0) return 0;
+  const step = Math.max(0, Math.min(r?.step ?? last, last));
+  if (!stage || stage.total !== slides.length || !Number.isInteger(stage.view)) return step;
+  return Math.max(0, Math.min(stage.view, step));
+}
+
+// 6등 사이트 추첨은 발표 화면(과 휴대폰 따라 보기)에서 한 명씩 공개한다(사용자가 정함, 12/7: "약 3초 간격으로 한 명씩").
 // 당첨자는 버튼을 누를 때 한꺼번에 저장되고, 발표 화면이 지금까지 공개한 수를 public/stage.t6n에 남긴다. 참여자 화면은 그만큼만 보인다.
 // 그 장면이 아니거나 숫자가 없으면 모두 보인다(발표 화면을 닫았다 열어도 가려진 채 남지 않게).
 export function onlineShown(stage, total) {

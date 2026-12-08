@@ -192,7 +192,7 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   await pres.getByText("뽑은 뒤에는 1~6등을 모두 바꿀 수 없어요").waitFor();
   await pres.getByRole("button", { name: "6등 추첨 확정" }).click();
   await H.finishOnline(pres, admin);
-  await pres.getByText("휴대폰 결과 탭에서 내 이름을 확인하세요").waitFor({ timeout: 10000 });
+  await pres.getByText("명이 뽑혔어요!").waitFor({ timeout: 10000 });
   const want6 = [5, 6, 7, 8, 9, 11, 23].map(nm);
   assert.deepEqual(await shown(), want6);
   const draws = (await H.prizeInput()).draws;
@@ -236,6 +236,40 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   assert.deepEqual(codes, [403, 403, 403, 200]);
   assert.deepEqual((await H.prizeInput()).draws, draws, "추첨 결과가 그대로");
   console.log("  직접 요청: 1등 바꾸기 403, 6등 다시 쓰기 403, 숫자 바꾸기 403, 발표 진행(step)은 200");
+
+  step("결과 표(운영자용): 시상이 끝난 뒤 한 사람 한 줄(대상·마니또·응모권·받은 상), 엑셀(CSV)로 받기");
+  await pres.getByRole("button", { name: "닫기" }).click(); // 발표 중에 닫으면 한 번 묻는다(검증에서는 확인)
+  {
+    const sheet = H.panel(admin, "결과 표 (운영자용)").locator(".result-sheet");
+    const head = (await sheet.locator("p").first().innerText()).replace(/\s+/g, " ");
+    const slips = Object.values(tickets).reduce((a, b) => a + b, 0);
+    assert.match(head, new RegExp(`${N}명 중 응모권이 있는 사람 ${N - 1}명, 모두 ${slips}장`), head);
+    assert.match(head, /시상까지 모두 끝난 최종 결과예요/);
+    assert.equal(await sheet.locator("table").count(), 0, "표는 눌러야 보인다(짝이 드러나므로)");
+    await sheet.getByRole("button", { name: "결과 표 보기" }).click();
+    assert.equal(await sheet.locator("tbody tr").count(), N, "한 사람 한 줄");
+    const rowOf = (k) => sheet.locator("tbody tr").filter({ has: admin.locator("td:first-child", { hasText: nm(k) }) }); // 이름 칸으로 찾는다(다른 줄의 대상·마니또 칸에도 같은 이름이 있다)
+    const cell = async (k, col) => (await rowOf(k).locator("td").nth(col).innerText()).replace(/\s+/g, " ").trim();
+    // 칸: 이름·파트·내 대상·내 마니또·최종 지목·응모권·상·칭호·비고
+    assert.equal(await cell(1, 5), "16장");
+    assert.match(await cell(1, 6), /^1등 · /, "사람01은 1등만 받는다");
+    assert.match(await cell(4, 6), /^2등 · /, "사람04는 2등으로 올라갔다");
+    assert.equal(await cell(24, 6), "", "응모권 0장은 상이 없다");
+    await sheet.getByRole("button", { name: "큰 상부터" }).click();
+    assert.equal((await sheet.locator("tbody tr").first().locator("td").first().innerText()).trim(), nm(1), "큰 상부터: 1등이 맨 위");
+    assert.equal((await sheet.locator("tfoot td").nth(4).innerText()).trim(), `${1 + 3 + 1 + 4 + 7 + 7}명`, "상을 받은 사람 수");
+    await admin.screenshot({ path: `${SHOTS}/result-sheet.png`, fullPage: true });
+    const [dl] = await Promise.all([admin.waitForEvent("download"), sheet.getByRole("button", { name: "엑셀로 받기 (CSV)" }).click()]);
+    assert.match(dl.suggestedFilename(), /^manito-results-\d{8}-\d{4}\.csv$/);
+    const csv = fs.readFileSync(await dl.path(), "utf8");
+    assert.equal(csv.charCodeAt(0), 0xfeff, "엑셀에서 한글이 깨지지 않게 BOM");
+    const lines = csv.slice(1).trim().split(/\r?\n/).map((l) => l.replace(/"/g, "")); // 칸마다 따옴표로 싸여 있다
+    assert.equal(lines.length, N + 1, "제목 줄 + 한 사람 한 줄");
+    assert.match(lines[0], /^이름,파트,내 대상\(내가 챙긴 사람\),내 마니또\(나를 챙긴 사람\),최종 지목한 사람,지목 결과,알아챈 때,응모권,/);
+    assert.match(lines[1], new RegExp(`^${nm(1)},`), "정렬한 순서 그대로(큰 상부터)");
+    assert.ok(lines[1].includes(",1등,"), lines[1]);
+    console.log(`  결과 표: ${head} / CSV ${dl.suggestedFilename()} ${lines.length}줄`);
+  }
 
   await browser.close();
   console.log("\n콘솔 오류·경고", errors.length, "건"); errors.slice(0, 8).forEach((e) => console.log("  ", e));
