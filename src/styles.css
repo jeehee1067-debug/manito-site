@@ -821,6 +821,8 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 @media (max-width: 600px) { .pres-quote.share { padding: 12px 14px; border-width: 2px; } }
 .recap-nav button { width: 12px; height: 12px; padding: 0; border-radius: 50%; border: 1px solid var(--st-gold); background: transparent; cursor: pointer; }
 .recap-nav button.is-done { background: rgba(242, 201, 76, 0.45); }
+.recap-nav button:disabled { cursor: default; opacity: 1; }
+.pres-recap-n { color: var(--st-gold); }
 .recap-nav button.is-on { background: var(--st-gold); width: 28px; border-radius: 999px; }
 
 @keyframes scroll-up { 0%, 6% { transform: translateY(0); } 94%, 100% { transform: translateY(var(--wall-shift, -60%)); } }

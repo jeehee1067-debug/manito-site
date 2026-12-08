@@ -37,6 +37,7 @@ export const SLOT_STATUS_LABEL = {
  * guesses: { receiverPid: { guessPid } }
  * handover: meta/handover(중도 이탈로 짝을 이어 붙인 기록, handover.js). 주차마다 그 주차의 대상으로 상태를 본다.
  * 반환: [{ giverPid, receiverPid, left, slots: { 1: { status, receiverPid, level, text, done, notes, code, reported, verdict }, … }, guessPid, correct }]
+ *   slots[주차].proxy = 운영자가 대신 인증한 것(lib/proxyRedeem.js — status는 "redeemed"로 같다)
  *   slots[주차].receiverPid = 그 주차의 대상(이어 받은 마니또의 지난 주차는 빠진 사람). 빠진 사람의 줄(left = true)도 넣는다:
  *   그 사람이 한 주차는 그대로 보이고, 이어 받은 뒤 주차는 status "left". 이 줄의 receiverPid는 마지막으로 챙긴 대상.
  */
@@ -65,7 +66,7 @@ export function pairRows({ assignments = {}, giverCodes = {}, missions = {}, red
       if (red && !red.voided) status = "redeemed";
       else if (red) status = verdict === "received" ? "confirmed" : "voided"; // 무효 처리된 인증: "받았음"으로 확인하면 마니또의 미션은 인정
       else if (done) status = verdict === "received" ? "confirmed" : verdict === "missing" ? "missing" : reported ? "reported" : autoPraise.has(key) ? "auto" : "sent";
-      slots[slot] = { status, receiverPid: slotReceiver, level: choice?.level || null, cardId: choice?.cardId || null, text: choice?.text || "", done, notes: m.notes?.[slot] || 0, code, codeSent: codeSent.has(key), reported, verdict, voided: Boolean(red?.voided) };
+      slots[slot] = { status, receiverPid: slotReceiver, level: choice?.level || null, cardId: choice?.cardId || null, text: choice?.text || "", done, notes: m.notes?.[slot] || 0, code, codeSent: codeSent.has(key), reported, verdict, voided: Boolean(red?.voided), proxy: Boolean(red?.proxy && !red.voided) };
     }
     const guessPid = left ? null : guesses[receiverPid]?.guessPid || null;
     return { giverPid, receiverPid, left, slots, guessPid, correct: !left && guessPid === giverPid };

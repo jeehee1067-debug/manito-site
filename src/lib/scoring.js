@@ -27,6 +27,7 @@ export function cardCost(choice) {
  * assignments: { giverPid: receiverPid }
  * giverCodes: { giverPid: { 1: code, 2: code, 3: code } }
  * redemptions: { code: { receiverPid, slot, voided, cardMatch } }
+ *   운영자가 대신 인증한 것(meta/proxyRedeem)은 부르는 쪽이 lib/proxyRedeem.js withProxy로 여기에 더해서 넘긴다(대상이 직접 한 인증과 같게 센다. noEntry면 대상의 인증 입력만 뺀다).
  *   cardMatch = true: 받는 사람이 마니또가 고른 카드를 보고 "받은 것이 이 카드와 같아요"라고 함 → 카드 추가분이 붙는다.
  *   false("달라요")이거나 값이 없으면(완료 알림보다 먼저 인증해서 카드를 못 봤고, 나중에도 확인하지 않음) 카드 추가분이 없다.
  * missions: { giverPid: { choices: { slot: { cardId, level, text } }, done: { slot: true } } }
@@ -136,7 +137,8 @@ export function computeTickets({ people, assignments, giverCodes, redemptions, m
 
   const entries = {};
   for (const r of Object.values(redemptions)) {
-    if (r.voided) continue;
+    // noEntry: 운영자가 대신 인증한 것 중 "대상의 인증 입력 응모권은 인정하지 않음"으로 적은 것(lib/proxyRedeem.js)
+    if (r.voided || r.noEntry) continue;
     entries[r.receiverPid] = (entries[r.receiverPid] || 0) + 1;
   }
   // 수호천사 미션: 받는 사람이 확인한 것만. 받는 사람에게는 인증 입력, 연결된 수호천사에게는 수호천사 응모권

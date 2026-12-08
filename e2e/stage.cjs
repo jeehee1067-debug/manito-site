@@ -196,6 +196,21 @@ const PARTS = ["가파트", "나파트", "다파트"];
     assert.equal(index.fields.items.arrayValue.values[1].mapValue.fields.imgs.integerValue, String(pack.items[1].imgs.length), "설명 문서에는 사진 수만");
     for (let i = 0; i < PHOTOS; i++) assert.ok((await get(`public/recapPhoto_${i}`)).fields.imgs.arrayValue.values.length >= 1);
   }
+  if (!process.env.STAGE_PACK) {
+    // 이미 있는 화면에 사진 한 장 더하기: 사진이 한 장인 화면에만 단추가 있고, 더하면 그 화면이 두 장이 된다(글·모아 보기는 그대로)
+    const at = pack.items.findLastIndex((x) => x.imgs.length === 1); // 마지막 화면(글 없이 사진만 있는 화면)에
+    const more = path.join(os.tmpdir(), `recap-more-${Date.now()}.jpg`);
+    fs.writeFileSync(more, Buffer.from((await drawn(450, 800, 200, "+")).split(",")[1], "base64"));
+    assert.equal(await photoPanel.getByRole("button", { name: "이 화면에 사진 더하기" }).count(), pack.items.filter((x) => x.imgs.length === 1).length, "사진이 한 장인 화면에만 더하기 단추");
+    await photoPanel.locator(".recap-admin-list li").nth(at).getByRole("button", { name: "이 화면에 사진 더하기" }).click(); // 파일 고르기 창은 열리지 않고(검증 환경) 어느 화면인지만 정해진다
+    await photoPanel.locator("[data-testid=recap-more]").setInputFiles(more);
+    await photoPanel.getByText(`${at + 1}번째 화면 "${pack.items[at].title}"에 사진을 더했어요.`).waitFor({ timeout: 15000 });
+    assert.equal((await get(`public/recapPhoto_${at}`)).fields.imgs.arrayValue.values.length, 2, "그 화면의 사진이 두 장");
+    await photoPanel.locator(".recap-admin-list li").nth(at).locator("img").nth(1).waitFor(); // 목록을 다시 읽은 뒤 두 장
+    assert.equal(await photoPanel.locator(".recap-admin-list li").nth(at).getByRole("button", { name: "이 화면에 사진 더하기" }).count(), 0, "두 장이 되면 더하기 단추가 없다");
+    await photoPanel.getByText(`지금 사진 화면 ${PHOTOS}개, 모아 보기 ${THUMBS}장이 올라가 있어요.`).waitFor();
+    fs.unlinkSync(more);
+  }
   await photoPanel.getByRole("button", { name: "영상 미리 보기" }).click();
   const preview = admin.locator(".presenter.is-viewer");
   await preview.locator(".recap[data-frame=open]").waitFor();
@@ -284,25 +299,41 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await liveTitle("카드를 써 주세요").waitFor({ timeout: 8000 });
   await liveSnap("card-write");
 
-  step("식순 1. 결산 영상: 화면마다 사진(아래 점으로 넘김), 저절로도 넘어간다");
+  step("식순 1. 결산 영상: 운영자가 '다음'으로 한 장씩 넘기고, 따라 보는 휴대폰이 같은 화면을 보인다(저절로 넘어가지 않는다)");
   await next(); await pres.locator(".recap[data-frame=open]").waitFor();
-  await live(phoneA).locator(".recap").waitFor({ timeout: 8000 }); // 결산 영상도 휴대폰에서 저절로 넘어간다
+  await live(phoneA).locator(".recap[data-frame=open]").waitFor({ timeout: 8000 });
   await liveSnap("recap", 600);
   await phoneLine("송년회 진행 중 : 지금 차례 1. 3주 결산의 시간");
   const frames = await pres.locator(".recap-nav button").count();
   assert.equal(frames, 9 + PHOTOS + 1, "결산 영상: 숫자·맺음말 9화면 + 사진 화면 + 모아 보기");
-  await pres.locator(".recap[data-frame=people]").waitFor({ timeout: 7000 }); // 저절로 넘어감
-  for (let j = 0; j < frames; j++) {
-    await pres.locator(".recap-nav button").nth(j).click();
+  await pres.getByText(`결산 화면 1 / ${frames}`).waitFor();
+  await admin.waitForTimeout(4500); // 예전에는 3.5초 뒤 저절로 넘어갔다
+  assert.equal(await pres.locator(".recap").getAttribute("data-frame"), "open", "발표 화면: 저절로 넘어가지 않는다");
+  assert.equal(await live(phoneA).locator(".recap").getAttribute("data-frame"), "open", "휴대폰: 저절로 넘어가지 않는다");
+  assert.equal(await live(phoneA).locator(".recap-nav button:not([disabled])").count(), 0, "따라 보는 휴대폰은 화면을 고를 수 없다");
+  assert.equal((await get("public/stage")).fields.rf.stringValue, "open", "지금 띄운 결산 화면을 진행 표시에 남긴다");
+  await snap("recap-0-open");
+  for (let j = 1; j < frames; j++) {
+    await next(); // "다음 ▶"이 결산 화면을 한 장 넘긴다(장면은 그대로)
+    await pres.getByText(`결산 화면 ${j + 1} / ${frames}`).waitFor();
     const f = await pres.locator(".recap").getAttribute("data-frame");
+    await live(phoneA).locator(`.recap[data-frame=${f}]`).waitFor({ timeout: 8000 }); // 휴대폰이 같은 화면으로 따라온다
     await snap(`recap-${j}-${f}`);
     if (f.startsWith("photo") || f === "grid") {
-      // 사진 화면은 휴대폰(세로)에서도 한 장에 들어가야 한다: 따라 보는 휴대폰에서 같은 화면을 골라 찍는다
-      await live(phoneA).locator(".recap-nav button").nth(j).click();
+      // 사진 화면은 휴대폰(세로)에서도 한 장에 들어가야 한다
       await live(phoneA).locator(`.recap[data-frame=${f}] img`).first().waitFor();
       await liveSnap(`recap-${f}`, 1200);
     }
   }
+  // "이전"은 결산 화면을 한 장 되돌리고, 아래 점으로 건너뛰어도 휴대폰이 따라온다
+  await pres.getByRole("button", { name: "◀ 이전" }).click();
+  await pres.locator(".recap[data-frame=grid]").waitFor();
+  await live(phoneA).locator(".recap[data-frame=grid]").waitFor({ timeout: 8000 });
+  await pres.locator(".recap-nav button").nth(1).click();
+  await pres.locator(".recap[data-frame=people]").waitFor();
+  await live(phoneA).locator(".recap[data-frame=people]").waitFor({ timeout: 8000 });
+  await pres.locator(".recap-nav button").nth(frames - 1).click();
+  await live(phoneA).locator(".recap[data-frame=outro]").waitFor({ timeout: 8000 });
   assert.equal(await pres.locator(".recap[data-frame=outro]").count(), 1, "마지막은 맺음말");
   await pres.locator(".recap .pres-title", { hasText: "3주 동안 정말 고마웠어요!" }).waitFor();
   const words = await pres.locator(".recap").innerText().catch(() => "");
