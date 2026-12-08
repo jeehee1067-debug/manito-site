@@ -3,6 +3,7 @@
 import { PRIZES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS } from "./scoring.js";
 import { goldWinnerWeeks, shownTitles } from "./titles.js";
+import { shareGroups } from "./reviewShow.js";
 
 // 송년회 "숨은 수호천사" 장면의 소개 글. 수호천사만 소개하고 대상은 밝히지 않는다(사용자가 정함, 12/7: "그냥 수호천사였다고만 소개").
 // n = 소개할 수호천사 수(확인된 미션이 있는 연결), volunteers = 집계 때 지원 중이던 사람 수(results/public.stats.angelVolunteers, 없으면 모름)
@@ -78,9 +79,9 @@ export function buildSlides(r, nameOf) {
   if ((r.reviewRank || []).length > 0 || r.bestReview) {
     for (let k = PRIZES.bestReview.count - 1; k >= 0; k--) add(5, { id: `bestReview${k}`, type: "bestReview", rank: k });
   }
-  // 소개하고 싶은 후기(사용자가 정함, 12/9: 공감 상위권 말고도 길고 정성스러운 후기를 나누는 시간). 한 편에 한 장면, 이름 없이.
-  // 집계 때 정해진 편 수(results/public.reviewShow — lib/reviewShow.js)만큼이라 진행 중에 장면 수가 바뀌지 않는다
-  (r.reviewShow || []).forEach((_, k) => add(5, { id: `share${k}`, type: "share", k }));
+  // 소개하고 싶은 후기(사용자가 정함, 12/9: 공감 상위권 말고도 길고 정성스러운 후기를 나누는 시간). 작성자마다 한 장면(이름과 함께,
+  // 같은 작성자의 후기는 묶어서). 집계 때 정해진 결과(results/public.reviewShow — lib/reviewShow.js)로만 세어 진행 중에 장면 수가 바뀌지 않는다
+  shareGroups(r.reviewShow).forEach((_, k) => add(5, { id: `share${k}`, type: "share", k }));
   [...PAPER_TIERS, PRIZES.grand].forEach((d) => add(5, { id: `draw_${d.key}`, type: "paper", prize: d }));
   add(5, { id: "refill", type: "refill" });
   add(5, { id: `draw_${ONLINE_PRIZE.key}`, type: "online", prize: ONLINE_PRIZE });

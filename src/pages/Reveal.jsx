@@ -7,7 +7,7 @@ import { GOLD_DRAW, PRIZES, TICKET_RULES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS, PRIZE_ORDER, drawOnline, resolvePrizes, verifyOnline } from "../lib/scoring.js";
 import { PROGRAM, angelIntro, buildSlides, liveIndex, onlineShown, revealedUpTo, stageInfo } from "../lib/reveal.js";
 import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
-import { reviewSize } from "../lib/reviewShow.js";
+import { groupSize, reviewSize, shareGroups, shareIntro } from "../lib/reviewShow.js";
 import { photoFrames, photoMs, photoSize } from "../lib/recapPhotos.js";
 import { loadRecapPhotos, loadedRecapPhotos } from "../lib/recapPhotoStore.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
@@ -560,13 +560,13 @@ export default function Reveal() {
         </Panel>
       )}
 
-      {(r.reviewShow || []).some((_, k) => shown.has(`share${k}`)) && (
+      {shareGroups(r.reviewShow).some((_, k) => shown.has(`share${k}`)) && (
         <Panel title="소개한 후기">
-          <p className="small">공감 순위와 상관없이 송년회에서 함께 읽은 후기예요(익명 피드 그대로 이름은 없어요).</p>
+          <p className="small">공감 순위와 상관없이 송년회에서 함께 읽은 후기예요.</p>
           <div className="wall">
-            {r.reviewShow.map((x, k) => (shown.has(`share${k}`) ? (
-              <Dialogue key={k} speaker={`익명 피드${x.slot ? ` · ${x.slot}주차 후기` : ""}${x.likes ? ` · ♥ ${x.likes}` : ""}`}>{x.review}</Dialogue>
-            ) : null))}
+            {shareGroups(r.reviewShow).map((g, k) => (shown.has(`share${k}`) ? g.rows.map((x, i) => (
+              <Dialogue key={`${k}-${i}`} speaker={`${g.pid ? `${nameOf(g.pid)} 님` : "익명 피드"}${x.slot ? ` · ${x.slot}주차 후기` : ""}${x.likes ? ` · ♥ ${x.likes}` : ""}`}>{x.review}</Dialogue>
+            )) : null))}
           </div>
         </Panel>
       )}
@@ -1073,18 +1073,34 @@ export function Recap({ r }) {
   );
 }
 
-// 소개하고 싶은 후기: 상과 무관하게 한 편씩, 익명 피드 그대로 이름 없이(주차와 공감 수만).
-// 글이 길수록 글씨를 줄이고(reviewSize), 그래도 넘치면 더 줄여(useFit) 한 장에 담는다
-function ShareSlide({ r, k }) {
-  const list = r.reviewShow || [];
-  const rv = list[k] || {};
-  const fitRef = useFit([k, rv.review]);
+// 소개하고 싶은 후기: 상과 무관하게, 작성자마다 한 장면(이름과 함께 — 짝 공개 뒤라 익명이 아니다. 같은 작성자의 후기는 나란히 묶는다).
+// 작성자를 모르는 줄(예전 집계)은 한 편에 한 장면·이름 없이. 글이 길수록 글씨를 줄이고(reviewSize·groupSize), 그래도 넘치면 더 줄인다(useFit)
+function ShareSlide({ r, k, nameOf }) {
+  const groups = shareGroups(r.reviewShow);
+  const g = groups[k] || { pid: null, rows: [] };
+  const fitRef = useFit([k, g.rows.map((x) => x.review).join("\n")]);
+  const size = g.rows.length > 1 ? groupSize(g.rows) : reviewSize(g.rows[0]?.review);
   return (
     <div className="pres-center wide">
-      <p className="pres-kicker">소개하고 싶은 후기 <span className="pres-count">{k + 1} / {list.length}</span></p>
+      <p className="pres-kicker">소개하고 싶은 후기 <span className="pres-count">{k + 1} / {groups.length}</span></p>
       {k === 0 && <p className="pres-sub">공감 순위와 상관없이, 정성이 가득했던 후기를 함께 읽어요</p>}
-      <blockquote ref={fitRef} className={`pres-quote share sz-${reviewSize(rv.review)}`}>{rv.review}</blockquote>
-      <p className="pres-sub">익명 피드{rv.slot ? ` · ${rv.slot}주차 미션 후기` : ""}{rv.likes ? ` · ♥ ${rv.likes}` : ""}</p>
+      {g.pid && (
+        <div className="share-who">
+          <Avatar pid={g.pid} size={64} />
+          <div>
+            <h2 className="share-name">{nameOf(g.pid)} 님</h2>
+            <p className="share-intro">{shareIntro(g.rows.length)}</p>
+          </div>
+        </div>
+      )}
+      <div ref={fitRef} className={`share-list n${Math.min(g.rows.length, 3)}`}>
+        {g.rows.map((rv, i) => (
+          <figure key={i} className="share-item">
+            <blockquote className={`pres-quote share sz-${size}`}>{rv.review}</blockquote>
+            <figcaption>{g.pid ? "" : "익명 피드 · "}{rv.slot ? `${rv.slot}주차 미션 후기` : "미션 후기"}{rv.likes ? ` · ♥ ${rv.likes}` : ""}</figcaption>
+          </figure>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1261,7 +1277,7 @@ function Slide({ r, slide, nameOf, pairCount }) {
       );
     }
     case "share":
-      return <ShareSlide r={r} k={slide.k} />;
+      return <ShareSlide r={r} k={slide.k} nameOf={nameOf} />;
     case "best": {
       // 발표할 때의 모습(1등을 뽑기 전). 1등과 겹쳐 바뀐 자리는 "겹친 자리 다시 채우기" 장면에서 보여 준다
       const before = resolvePrizes({ ...prizeInput(r), withGrand: false });

@@ -13,7 +13,7 @@ import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAss
 import { computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
 import { angelGiftStatus, angelQueue, angelQueueStatus, matchAngels, needyReceivers } from "../lib/angels.js";
 import { recapStats } from "../lib/recap.js";
-import { SHOW_AUTO, SHOW_MAX, autoPicks, showCandidates, showRows } from "../lib/reviewShow.js";
+import { SHOW_AUTO, SHOW_MAX, autoPicks, pickList, shareGroups, showRows } from "../lib/reviewShow.js";
 import { PACK_KIND, PHOTO_ITEMS_MAX, cleanPack } from "../lib/recapPhotos.js";
 import { clearRecapPhotos, loadRecapPhotos, saveRecapPhotos } from "../lib/recapPhotoStore.js";
 import { Recap } from "./Reveal.jsx";
@@ -2792,14 +2792,14 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     reviewRank = rankReviews(likeRows, new Set(people.filter((p) => p.disqualified || !p.joined || (p.dropout && !(tickets[p.pid]?.total > 0))).map((p) => p.pid)));
     tieBreak = missionLikes(likeRows);
   }
-  // 소개하고 싶은 후기(발표 화면에서 3등 다음, 이름 없이 한 편씩 — lib/reviewShow.js). 운영자가 "소개할 후기 고르기"에서 고른 것(meta/reviewShow),
-  // 고르지 않았으면 긴 후기부터 저절로(3등 후보로 이미 소개되는 후기는 빼고)
+  // 소개하고 싶은 후기(발표 화면에서 3등 다음, 작성자 이름과 함께·같은 작성자는 한 장면 — lib/reviewShow.js). 운영자가 "소개할 후기 고르기"에서
+  // 고른 것(meta/reviewShow), 고르지 않았으면 긴 후기부터 저절로(3등 후보로 이미 소개되는 후기는 빼고)
   let reviewShow = [];
   if (awards) {
     const picked = await getDoc(doc(db, "meta", "reviewShow")).then((s) => (s.exists() ? s.data().ids || [] : null)).catch(() => null);
     const seen = new Set();
     const topCodes = reviewRank.filter((x) => !seen.has(x.receiverPid) && seen.add(x.receiverPid)).slice(0, PRIZES.bestReview.count).map((x) => x.code);
-    reviewShow = showRows(picked, feed, { skip: topCodes.map((code) => redemptions[code]?.feedId).filter(Boolean) });
+    reviewShow = showRows(picked, feed, { skip: topCodes.map((code) => redemptions[code]?.feedId).filter(Boolean), authors: feedAuthors(redemptions) });
   }
   const volunteerQueue = angelQueue(angelVolunteers, people); // 수호천사 지원 중인 사람(지원 순서)
   const stats = {
@@ -2843,22 +2843,29 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
 }
 
 // 소개할 후기 고르기(사용자가 정함, 12/9: "공감 상위권 말고도 길고 정성스레 쓴 후기, 소개할만한 후기를 공유하는 타임").
-// 고른 글 번호를 meta/reviewShow.ids에 둔다(운영자만 읽고 씀). 집계가 그 글들을 results/public.reviewShow로 옮긴다(이름 없이).
-// 저장한 적이 없으면 집계가 긴 후기부터 SHOW_AUTO편을 넣는다. 피드는 "후기 불러오기"를 누를 때만 읽는다(글 수만큼 읽기).
+// 피드 글 번호 → 그 후기를 쓴 사람(인증 문서의 feedId → receiverPid)
+const feedAuthors = (redemptions = {}) => Object.fromEntries(Object.values(redemptions).filter((r) => r?.feedId && r.receiverPid).map((r) => [r.feedId, r.receiverPid]));
+
+// 고른 글 번호를 meta/reviewShow.ids에 둔다(운영자만 읽고 씀). 집계가 그 글들을 results/public.reviewShow로 옮긴다(쓴 사람과 함께).
+// 저장한 적이 없으면 집계가 긴 후기부터 SHOW_AUTO편을 넣는다. 피드·인증 문서는 "후기 불러오기"를 누를 때만 읽는다(글 수 × 2만큼 읽기).
+// 목록은 같은 작성자의 후기를 붙여 놓고 이름을 보인다(사용자가 정함, 12/9) — 발표 장면도 작성자마다 하나다.
 function ReviewPicks() {
+  const { nameOf } = useApp();
   const [saved, setSaved] = useState(undefined); // null = 고른 적 없음(자동), [] = 소개하지 않음
   const [feed, setFeed] = useState(null);
+  const [authors, setAuthors] = useState({});
   const [ids, setIds] = useState([]);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   useEffect(() => onSnapshot(doc(db, "meta", "reviewShow"), (s) => setSaved(s.exists() ? s.data().ids || [] : null), () => setSaved(null)), []);
-  const list = useMemo(() => (feed ? showCandidates(feed) : []), [feed]);
+  const list = useMemo(() => (feed ? pickList(feed, { authors }) : []), [feed, authors]);
   async function load() {
     setBusy(true);
     setMsg("");
     try {
-      const f = await readAll("feed");
+      const [f, red] = await Promise.all([readAll("feed"), readAll("redemptions")]);
+      setAuthors(feedAuthors(red));
       setFeed(f);
       setIds(saved ?? autoPicks(f));
     } catch (err) {
@@ -2883,12 +2890,16 @@ function ReviewPicks() {
     }
   }
   const picked = ids.map((id) => list.find((x) => x.id === id)).filter(Boolean);
-  const shown = more ? list : list.slice(0, 20);
+  const scenes = shareGroups(picked); // 발표 장면 = 작성자마다 하나(고른 순서, 같은 작성자는 처음 고른 자리에)
+  // 긴 순서로 작성자 12명까지 먼저 보이고(고른 후기는 늘 보인다), 나머지는 눌러야
+  const firstAuthors = new Set(list.filter((x) => x.first).slice(0, 12).map((x) => x.pid || x.id));
+  const shown = more ? list : list.filter((x) => firstAuthors.has(x.pid || x.id) || ids.includes(x.id));
   return (
     <Panel title="소개할 후기 고르기">
       <p className="small">
-        발표 화면에서 3등 {PRIZES.bestReview.label} 다음에 <b>공감 순위와 상관없이 소개하고 싶은 후기</b>를 한 편씩 보여 줘요(한 편에 한 장면, {SHOW_MAX}편까지).
-        상·응모권과는 무관하고, 익명 피드 그대로 <b>이름 없이</b> 주차와 공감 수만 나와요. 고른 순서대로 소개돼요.
+        발표 화면에서 3등 {PRIZES.bestReview.label} 다음에 <b>공감 순위와 상관없이 소개하고 싶은 후기</b>를 보여 줘요({SHOW_MAX}편까지). 상·응모권과는 무관해요.
+        짝 공개 뒤의 시간이라 <b>쓴 사람의 이름이 같이 나오고</b>, <b>같은 사람이 쓴 후기는 한 장면에 묶여</b> "○○ 님 · 정성스러운 후기를 N편이나 써 주셨어요"로 소개돼요.
+        장면 순서는 고른 순서예요(같은 사람의 후기는 처음 고른 자리에 모여요).
       </p>
       <p className="small note" role="status">
         {saved === undefined ? "확인하는 중…" : saved === null ? `아직 고르지 않았어요. 이대로 집계하면 긴 후기부터 ${SHOW_AUTO}편이 저절로 들어가요(3등 후보 후기는 빼고).`
@@ -2898,7 +2909,9 @@ function ReviewPicks() {
       {!feed && <button type="button" className="pk-btn sm" disabled={busy || saved === undefined} onClick={load}>후기 불러오기</button>}
       {feed && (
         <>
-          <p className="small">고른 후기 {picked.length} / {SHOW_MAX}편{picked.length ? `: ${picked.map((x, k) => `${k + 1}) "${x.review.slice(0, 14)}…"`).join(" ")}` : ""}</p>
+          <p className="small" data-testid="share-scenes">
+            고른 후기 {picked.length} / {SHOW_MAX}편{picked.length ? ` · 발표 장면 ${scenes.length}개: ${scenes.map((g, k) => `${k + 1}) ${g.pid ? `${nameOf(g.pid)} 님` : "작성자 모름"}${g.rows.length > 1 ? `(${g.rows.length}편)` : ""}`).join(" ")}` : ""}
+          </p>
           <div className="inline">
             <button type="button" className="pk-btn sm main" disabled={busy} onClick={() => save(ids.filter((id) => list.some((x) => x.id === id)))}>고른 {picked.length}편 저장</button>
             <button type="button" className="pk-btn sm" disabled={busy} onClick={() => setIds(autoPicks(feed))}>긴 후기부터 {SHOW_AUTO}편 고르기</button>
@@ -2908,11 +2921,13 @@ function ReviewPicks() {
           <ul className="plain review-picks">
             {shown.map((x) => {
               const k = ids.indexOf(x.id);
+              const sceneNo = k >= 0 ? scenes.findIndex((g) => g.rows.some((row) => row.id === x.id)) + 1 : 0;
               return (
-                <li key={x.id} className={k >= 0 ? "is-on" : undefined}>
+                <li key={x.id} className={`${k >= 0 ? "is-on" : ""}${x.first ? "" : " is-same"}`.trim() || undefined}>
+                  {x.first && <p className="review-pick-who"><b>{x.pid ? `${nameOf(x.pid)} 님` : "작성자 모름"}</b>{x.count > 1 ? ` · 후기 ${x.count}편` : ""}</p>}
                   <label>
                     <input type="checkbox" checked={k >= 0} disabled={k < 0 && ids.length >= SHOW_MAX} onChange={() => toggle(x.id)} />
-                    <span className="small"><b>{k >= 0 ? `소개 ${k + 1}번째 · ` : ""}</b>{x.slot ? `${x.slot}주차 미션` : "미션"} · {x.length}자 · ♥ {x.likes}</span>
+                    <span className="small"><b>{k >= 0 ? `소개 장면 ${sceneNo} · ` : ""}</b>{x.slot ? `${x.slot}주차 미션` : "미션"} · {x.length}자 · ♥ {x.likes}</span>
                   </label>
                   <p className="review-pick-text">{x.review}</p>
                 </li>
@@ -3181,8 +3196,8 @@ function Scoring() {
             <li>{PRIZES.bestReview.label}({PRIZES.bestReview.count}명) 후보, 공감 많은 순: {reviewCandidates(result).length
               ? `${reviewCandidates(result).map((x) => `${nameOf(x.receiverPid)} (♥ ${x.likes ?? "-"}, 당사자 공감 제외) "${String(x.review).slice(0, 40)}…"`).join(", ")} — 위에서부터 ${PRIZES.bestReview.count}명이 받아요. 1·2등을 받는 사람은 빠지고 다음 후기가 받아요`
               : "공감을 받은 후기가 없어 수상자가 없어요"}</li>
-            <li>소개하고 싶은 후기(3등 다음 장면, 이름 없이): {(result.reviewShow || []).length
-              ? `${result.reviewShow.length}편 — ${result.reviewShow.map((x) => `"${String(x.review).slice(0, 24)}…"`).join(", ")}`
+            <li>소개하고 싶은 후기(3등 다음 장면, 쓴 사람 이름과 함께): {(result.reviewShow || []).length
+              ? `${result.reviewShow.length}편 · 장면 ${shareGroups(result.reviewShow).length}개 — ${shareGroups(result.reviewShow).map((g) => `${g.pid ? `${nameOf(g.pid)} 님` : "작성자 모름"}${g.rows.length > 1 ? `(${g.rows.length}편)` : ""} "${String(g.rows[0].review).slice(0, 16)}…"`).join(", ")}`
               : result.reviewShow ? "없음" : "다시 집계하면 들어가요"} <span className="small">(바꾸려면 위 "소개할 후기 고르기"에서 저장한 뒤 다시 집계)</span></li>
             <li>송년회 칭호: {(result.titles || []).map((t) => `${t.emoji} ${t.label} ${(t.winners || []).length
               ? `${t.winners.map(nameOf).join(", ")}${t.value && t.unit ? `(${t.value}${t.unit})` : ""}` : "없음"}`).join(" · ") || "다시 집계하면 계산돼요"}</li>

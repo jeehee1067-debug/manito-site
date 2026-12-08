@@ -2519,8 +2519,8 @@ test("늦게 열어 주기: 주차·시간 한도가 보안 규칙과 같고, �
   assert.ok(BACKUP_COLS.includes("lateOpen"));
 });
 
-test("소개하고 싶은 후기: 긴 후기부터, 무효·가린 글은 빼고, 고른 순서대로, 이름 없이", async () => {
-  const { SHOW_AUTO, SHOW_MAX, autoPicks, reviewSize, showCandidates, showRows } = await import("../src/lib/reviewShow.js");
+test("소개하고 싶은 후기: 긴 후기부터, 무효·가린 글은 빼고, 고른 순서대로, 쓴 사람과 함께·같은 사람은 한 장면", async () => {
+  const { SHOW_AUTO, SHOW_MAX, autoPicks, groupSize, pickList, reviewSize, shareGroups, shareIntro, showCandidates, showRows } = await import("../src/lib/reviewShow.js");
   const long = (n, ch = "가") => ch.repeat(n);
   const feed = {
     a: { slot: 1, review: long(40), likes: 9 },
@@ -2531,25 +2531,41 @@ test("소개하고 싶은 후기: 긴 후기부터, 무효·가린 글은 빼고
     f: { slot: 1, review: "  ", likes: 3 },
     g: { slot: 3, review: long(300), likes: 5 }, // b와 길이가 같으면 공감 많은 글이 먼저
   };
+  const authors = { a: "P1", b: "P2", c: "P1", g: "P3" }; // a·c는 같은 사람
   assert.deepEqual(showCandidates(feed).map((x) => x.id), ["g", "b", "c", "a"]);
   assert.deepEqual(showCandidates(feed, { skip: ["g"] }).map((x) => x.id), ["b", "c", "a"]);
+  assert.deepEqual(showCandidates(feed, { authors }).map((x) => x.pid), ["P3", "P2", "P1", "P1"]);
   assert.deepEqual(autoPicks(feed, { limit: 2 }), ["g", "b"]);
   // 고르지 않았으면(null) 긴 후기부터 저절로(3등 후보는 빼고), 고른 것이 있으면 그 순서대로. 무효·가린 글·없는 글·겹친 것은 빠진다
   assert.deepEqual(showRows(null, feed, { skip: ["g"] }).map((x) => x.review.length), [300, 201 + 2, 40]);
-  const rows = showRows(["a", "d", "zz", "c", "a"], feed);
-  assert.deepEqual(rows.map((x) => x.slot), [1, 3]);
-  assert.deepEqual(Object.keys(rows[0]).sort(), ["likes", "review", "slot"], "받는 사람·코드·글 번호는 넣지 않는다");
+  const anon = showRows(["a", "d", "zz", "c", "a"], feed);
+  assert.deepEqual(anon.map((x) => x.slot), [1, 3]);
+  assert.deepEqual(Object.keys(anon[0]).sort(), ["likes", "review", "slot"], "작성자를 모르면 pid 없이(코드·글 번호는 넣지 않는다)");
+  assert.equal(shareGroups(anon).length, 2, "작성자를 모르는 줄은 한 편에 한 장면");
+  // 쓴 사람과 함께: 같은 사람의 후기는 처음 고른 자리에 모이고(주차 순), 장면은 사람마다 하나
+  const rows = showRows(["c", "b", "a", "g"], feed, { authors });
+  assert.deepEqual(rows.map((x) => [x.pid, x.slot]), [["P1", 1], ["P1", 3], ["P2", 2], ["P3", 3]]);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ["likes", "pid", "review", "slot"], "코드·글 번호는 넣지 않는다");
+  const groups = shareGroups(rows);
+  assert.deepEqual(groups.map((g) => [g.pid, g.rows.length]), [["P1", 2], ["P2", 1], ["P3", 1]]);
+  assert.deepEqual(shareGroups([rows[0], rows[2], rows[1]]).map((g) => g.rows.length), [2, 1], "떨어져 있어도 같은 사람은 한 장면");
+  assert.deepEqual(shareGroups(undefined), []);
+  assert.ok(shareIntro(1).includes("정성스러운 후기를 써") && shareIntro(3).includes("3편"));
+  // 운영 화면 목록: 같은 사람의 후기를 붙여 놓는다(사람 순서는 가장 긴 후기가 긴 순)
+  assert.deepEqual(pickList(feed, { authors }).map((x) => [x.id, x.first, x.count]), [["g", true, 1], ["b", true, 1], ["a", true, 2], ["c", false, 2]]);
   assert.deepEqual(showRows([], feed), [], "빈 목록 = 소개하지 않음");
   const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`m${i}`, { slot: 1, review: long(50 + i) }]));
   assert.equal(showRows(null, many).length, SHOW_AUTO);
   assert.equal(showRows(Object.keys(many), many).length, SHOW_MAX);
   assert.deepEqual([reviewSize(long(50)), reviewSize(long(200)), reviewSize(long(300)), reviewSize(long(500))], ["s", "m", "l", "xl"]);
-  // 발표 장면: 3등 후기 장면 다음에 한 편에 한 장면, 편 수만큼(집계 때 정해짐)
+  assert.equal(groupSize([{ review: long(100) }, { review: long(60) }]), "m", "나란히 놓으면 칸이 좁아져 (가장 긴 글 × 편 수)로 고른다");
+  // 발표 장면: 3등 후기 장면 다음에 쓴 사람마다 한 장면(집계 때 정해짐)
   const r = { pairs: [{ giverPid: "A", receiverPid: "B" }, { giverPid: "B", receiverPid: "A" }], reviewRank: [{ code: "X" }], reviewShow: rows };
   const ids = buildSlides(r, (x) => x).map((x) => x.id);
-  assert.deepEqual(ids.slice(ids.indexOf("bestReview0") + 1, ids.indexOf("bestReview0") + 4), ["share0", "share1", "draw_t4"]);
+  assert.deepEqual(ids.slice(ids.indexOf("bestReview0") + 1, ids.indexOf("bestReview0") + 5), ["share0", "share1", "share2", "draw_t4"]);
+  assert.deepEqual(buildSlides({ ...r, reviewShow: anon }, (x) => x).filter((x) => x.type === "share").length, 2, "예전 집계(작성자 없음)는 한 편에 한 장면");
   assert.ok(!buildSlides({ ...r, reviewShow: [] }, (x) => x).some((x) => x.type === "share"));
-  assert.ok(!buildSlides({ ...r, reviewShow: undefined }, (x) => x).some((x) => x.type === "share"), "예전 집계에는 장면이 없다");
+  assert.ok(!buildSlides({ ...r, reviewShow: undefined }, (x) => x).some((x) => x.type === "share"), "아주 예전 집계에는 장면이 없다");
 });
 
 test("결산 영상 사진: 묶음 모양 확인, 문서로 나누기·다시 묶기, 화면 이름과 시간", async () => {
