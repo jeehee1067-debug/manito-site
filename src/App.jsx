@@ -29,6 +29,7 @@ import { Icon, TAB_ICON } from "./icons.jsx";
 import { Giver, Panel } from "./ui.jsx";
 import { guessReminderOpen, myReminders, replyReminder } from "./lib/reminders.js";
 import { TO_MANITO_MAX, deadlinePassed, weekDeadline } from "./lib/constants.js";
+import { LATE_SLOT, lateLabel } from "./lib/late.js";
 
 const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
@@ -163,7 +164,7 @@ function saveAvatarStore(pid, value, at) {
 // 사이트를 열면 어느 탭에서나 맨 위에 뜬다(lib/reminders.js myReminders). 지금 보고 있는 탭이 그 일을 하는 탭이면 그 줄은 숨긴다
 // (내 미션 탭에는 "이번 주 할 일", 추리 보드에는 인증 칸이 이미 있다). "닫기"는 이번에 연 동안만 숨긴다.
 // 내 인증·내 미션 문서는 내 미션·추리 보드 탭과 같은 질의라 Firestore가 하나로 묶어 읽는다(읽기가 늘지 않음).
-function ReminderBar({ myPid, config, inbox, current, go, modNew = 0, crowd = null }) {
+function ReminderBar({ myPid, config, inbox, current, go, modNew = 0, crowd = null, late = 0 }) {
   const [mine, setMine] = useState(null);
   const [missions, setMissions] = useState(null);
   const [closed, setClosed] = useState(false);
@@ -195,7 +196,9 @@ function ReminderBar({ myPid, config, inbox, current, go, modNew = 0, crowd = nu
   const showGuess = toGuess.length > 0 && current !== "detective";
   // 운영진이 내 후기·답장을 가리거나 지우거나 무효 처리했고 아직 추리 보드에서 보지 않은 것(추리 보드를 열면 본 것으로 친다)
   const showMod = modNew > 0 && current !== "detective";
-  if (closed || (!showDo && !showVerify && !showMod && !showGuess && !showReply)) return null;
+  // 운영진이 나에게만 3주차 미션을 늦게 열어 줬고 아직 완료하지 않았을 때(미션 늦게 열어 주기, lib/late.js)
+  const showLate = late > 0 && missions != null && missions.done?.[LATE_SLOT] !== true && current !== "mission";
+  if (closed || (!showDo && !showVerify && !showMod && !showGuess && !showReply && !showLate)) return null;
   const weeks = (list) => list.map((s) => `${s}주차`).join("·");
   return (
     <div className="reminder-bar" role="status">
@@ -208,6 +211,12 @@ function ReminderBar({ myPid, config, inbox, current, go, modNew = 0, crowd = nu
               ? <> <b>마감 시각({weekDeadline(toDo[0]).label})이 지났어요.</b> 곧 닫히니 지금 완료를 알려 주세요.</>
               : <> <b>{weekDeadline(toDo[0]).label} 마감</b>이고, 마감 뒤에는 할 수 없어요.</>)}
             {(() => { const v = progressView(crowd, week); return v && v.pct > 0 ? <> 벌써 참여자의 <b>{v.pct}%</b>가 완료했어요!</> : null; })()}{" "}
+            <button type="button" className="text-btn" onClick={() => go("mission")}>내 미션으로 가기</button>
+          </p>
+        )}
+        {showLate && (
+          <p>
+            운영진이 <b>{LATE_SLOT}주차 미션</b>을 <b>{lateLabel(late)}까지</b> 할 수 있게 나에게만 따로 열어 줬어요(나는 <Giver>마니또</Giver>). 그 뒤에는 할 수 없어요.{" "}
             <button type="button" className="text-btn" onClick={() => go("mission")}>내 미션으로 가기</button>
           </p>
         )}
@@ -371,6 +380,23 @@ function Session({ user, logout }) {
     return onSnapshot(doc(db, "clueFixes", myPidForSeen), (s) => setClueFix(s.exists() ? s.data() : null), () => setClueFix(null));
   }, [crowdOn, myPidForSeen]);
 
+  // 미션 늦게 열어 주기(lateOpen/{나}, 규칙 20261208): 운영자가 나에게만 3주차 미션을 늦게 열어 줬는지. 최종 지목 단계에만 1건 구독한다
+  // (대부분 문서가 없다 = 읽기 1건). 끝나는 시각이 지나면 닫힌 것으로 본다(보안 규칙도 같은 시각으로 막는다).
+  const lateOn = Boolean(myPidForSeen) && config?.phase === PHASE.GUESSING;
+  const [lateUntil, setLateUntil] = useState(0);
+  useEffect(() => {
+    if (!lateOn) { setLateUntil(0); return undefined; }
+    return onSnapshot(doc(db, "lateOpen", myPidForSeen), (s) => setLateUntil(s.exists() ? s.data().until?.toMillis?.() || 0 : 0), () => setLateUntil(0));
+  }, [lateOn, myPidForSeen]);
+  const [, setLateTick] = useState(0);
+  useEffect(() => {
+    const ms = lateUntil - Date.now();
+    if (ms <= 0) return undefined;
+    const t = setTimeout(() => setLateTick((x) => x + 1), Math.min(ms + 500, 2e9));
+    return () => clearTimeout(t);
+  }, [lateUntil]);
+  const late = lateUntil > Date.now() ? lateUntil : 0;
+
   // 마니또에게서 온 것(완료 알림·쪽지): 내 미션(인증 안 한 미션 알림), 추리 보드, 안 읽은 표시가 같이 쓴다(한 번만 읽기).
   const [inbox, setInbox] = useState([]);
   useEffect(() => {
@@ -494,9 +520,10 @@ function Session({ user, logout }) {
       modNotes,
       crowd,
       clueFix,
+      late,
       openAnnounce,
     };
-  }, [user, config, me, roster, avatars, loadAvatar, setAvatarLocal, myReceiver, inbox, angelInbox, fromReceiver, modNotes, crowd, clueFix, openAnnounce]);
+  }, [user, config, me, roster, avatars, loadAvatar, setAvatarLocal, myReceiver, inbox, angelInbox, fromReceiver, modNotes, crowd, clueFix, late, openAnnounce]);
 
   if (config === FAILED) return <LoadFailed code={failCode} retry={() => { setConfig(undefined); setRecheckNo((n) => n + 1); }} logout={logout} />;
   if (config === undefined || me === undefined || roster === undefined) return <Loading />;
@@ -589,7 +616,7 @@ function Session({ user, logout }) {
         {ctx.myPid && <HandoverPopup myPid={ctx.myPid} uid={user.uid} phase={config.phase} go={setTab} />}
         {(ctx.myPid || ctx.isAdmin) && <ClueFixAnnounce uid={user.uid} phase={config.phase} go={setTab} auto={Boolean(ctx.myPid)} canGo={Boolean(ctx.myPid)} forced={announceOpen} onClose={() => setAnnounceOpen(false)} />}
         {ctx.myPid && <ClueFixPopup uid={user.uid} fix={clueFix} phase={config.phase} released={config.cluesReleased || 0} go={setTab} />}
-        {ctx.myPid && <ReminderBar myPid={ctx.myPid} config={config} inbox={inbox} current={current} go={setTab} modNew={modItems.filter((m) => !seen.mod.includes(m.id)).length} crowd={crowd} />}
+        {ctx.myPid && <ReminderBar myPid={ctx.myPid} config={config} inbox={inbox} current={current} go={setTab} modNew={modItems.filter((m) => !seen.mod.includes(m.id)).length} crowd={crowd} late={late} />}
         {/* 예약(자동 진행) 실행기: 운영자·공동 운영자의 화면이 열려 있는 동안 예약 시각이 지난 작업을 실행한다 */}
         {ctx.isAdmin && <AutoRunner />}
         {ctx.isAdmin && <FeedDigestWriter />}

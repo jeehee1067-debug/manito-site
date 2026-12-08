@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch,
+  arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { forgetFeed } from "../lib/feedCache.js";
@@ -25,6 +25,7 @@ import { handoverItems } from "../lib/handover.js";
 import { saveFile } from "../lib/saveFile.js";
 import ResultSheet from "./ResultSheet.jsx";
 import { DELETE as HO_DELETE, planHandover, planUndo } from "../lib/handoverPlan.js";
+import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateLabel, lateState, lateUntilProblem } from "../lib/late.js";
 
 // Firestore 배치는 500건 제한이라 나눠서 커밋한다.
 async function commitInChunks(ops) {
@@ -325,6 +326,7 @@ function AdminFull() {
       <Pairs />
       {phase === PHASE.RUNNING && <HandoverPanel />}
       {phase === PHASE.RUNNING && <SlotReset />}
+      {phase === PHASE.GUESSING && <LateOpen />}
       {phase >= PHASE.RUNNING && <CardPicks />}
       {phase >= PHASE.RUNNING && <GoldDraw />}
       {phase >= PHASE.RUNNING && <MidGuesses />}
@@ -2053,6 +2055,117 @@ function SlotReset() {
             ))}
           </ul>
         </details>
+      )}
+    </Panel>
+  );
+}
+
+// 미션 늦게 열어 주기(사용자가 정함, 12/8: 3주차 미션을 못 한 한 사람에게 "예외적으로 오늘 내로 할 수 있게").
+// 최종 지목 단계에는 미션(카드 고르기·완료 알리기·쪽지)이 모두 닫히는데, 처음 운영자가 lateOpen/{사람}에 끝나는 시각을 적으면
+// 그 사람만 그 시각 전까지 3주차 미션을 한다(보안 규칙 20261208 lateOpen(), 참여자 화면은 App.jsx Session → useApp().late).
+// 다른 사람·다른 주차는 그대로 닫혀 있다. 누구에게 언제까지 열어 줬는지는 이 문서가 기록으로 남는다("닫기"를 누르면 지워진다).
+// 패널 제목에 "주차"·"중도 이탈"을 넣지 않는다(E2E가 그 낱말로 다른 패널을 찾는다).
+function LateOpen() {
+  const { config, nameOf } = useApp();
+  const isOwner = useIsOwner();
+  const { ready, rows } = usePairs();
+  const roster = useFullRoster();
+  const opened = useColl("lateOpen");
+  const [pick, setPick] = useState("");
+  const [until, setUntil] = useState(() => msToLocalInput(defaultLateUntil()));
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick((x) => x + 1), 30e3); return () => clearInterval(t); }, []); // 남은 시간 표시
+  if (!isOwner || !ready || !roster || !opened) return null;
+  const weekOk = (config.week || 1) === LATE_SLOT;
+  const joined = new Set(roster.filter((r) => r.uid && !r.dropout).map((r) => r.pid));
+  const candidates = lateCandidates(rows, joined).sort((a, b) => nameOf(a.giverPid).localeCompare(nameOf(b.giverPid), "ko"));
+  const doneOf = (pid) => rows.find((r) => r.giverPid === pid && !r.left)?.slots?.[LATE_SLOT]?.done === true;
+  const name = pick ? nameOf(pick) : "";
+  const untilMs = localInputToMs(until) || 0;
+  const problem = lateUntilProblem(untilMs);
+
+  async function open() {
+    if (!pick || problem) return;
+    if (typed.trim() !== name) { setMsg(`확인을 위해 이름 "${name}"을(를) 그대로 적어 주세요.`); return; }
+    if (!window.confirm(`${name}님에게만 ${LATE_SLOT}주차 미션을 ${lateLabel(untilMs)}까지 열어 줄까요?\n\n· 그 시각 전까지 ${name}님은 카드를 고르고 완료를 알릴 수 있어요. 다른 사람과 다른 주차는 그대로 닫혀 있어요.\n· ${name}님께 직접 알려 주세요(사이트를 열어야 안내가 보여요).`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await setDoc(doc(db, "lateOpen", pick), { slot: LATE_SLOT, until: Timestamp.fromMillis(untilMs), at: serverTimestamp() });
+      setMsg(`${name}님에게 ${LATE_SLOT}주차 미션을 ${lateLabel(untilMs)}까지 열어 줬어요. ${name}님께 사이트의 "내 미션"에서 하면 된다고 직접 알려 주세요.`);
+      setPick(""); setTyped("");
+    } catch (e) {
+      setMsg(e?.code === "permission-denied"
+        ? "열어 주지 못했어요. 콘솔의 보안 규칙이 예전 것(20261208 전)이면 먼저 규칙을 다시 게시해 주세요."
+        : "열어 주지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function close(pid) {
+    if (!window.confirm(`${nameOf(pid)}님에게 열어 준 것을 닫을까요? (이미 완료한 미션은 그대로 남아요. 이 기록은 지워져요.)`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await deleteDoc(doc(db, "lateOpen", pid));
+      setMsg(`${nameOf(pid)}님에게 열어 준 것을 닫았어요.`);
+    } catch {
+      setMsg("닫지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const STATE = { done: "완료함", open: "열려 있음", over: "시각이 지나 닫힘" };
+  const list = Object.entries(opened).map(([pid, d]) => ({ pid, until: d.until?.toMillis?.() || 0 })).sort((a, b) => a.until - b.until);
+  return (
+    <Panel title="미션 늦게 열어 주기 (한 사람)">
+      <p className="small">
+        최종 지목 단계에는 미션이 모두 닫혀 있어요. 사정이 있어 {LATE_SLOT}번째 주 미션을 못 한 <b>한 사람에게만</b>, 정한 시각까지 미션(카드 고르기·완료 알리기·쪽지)을 다시 열어 줘요.
+        다른 사람과 지난 주 미션은 그대로 닫혀 있어요. 그 사람이 완료를 알리면 평소와 똑같이 집계돼요(칭찬 한 줄은 바로 인정, 카드 추가분은 대상이 다음 단계로 넘기기 전에 인증해야 붙어요).
+        처음 운영자만 할 수 있고, 끝나는 시각은 지금부터 {LATE_MAX_HOURS}시간 안이어야 해요.
+      </p>
+      {!weekOk && <p className="error small">{LATE_SLOT}번째 주가 열린 적이 없어 열어 줄 수 없어요.</p>}
+      {weekOk && (
+        <>
+          <label className="stack">
+            <span className="panel-label">아직 완료하지 않은 사람</span>
+            <select className="pk-input" value={pick} onChange={(e) => { setPick(e.target.value); setTyped(""); setMsg(""); }} aria-label="미션을 열어 줄 사람">
+              <option value="">사람 고르기 ({candidates.length}명)</option>
+              {candidates.map((r) => <option key={r.giverPid} value={r.giverPid}>{nameOf(r.giverPid)}</option>)}
+            </select>
+          </label>
+          <label className="stack">
+            <span className="panel-label">언제까지 (이 기기 시계)</span>
+            <input className="pk-input" type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} aria-label="열어 둘 끝 시각" />
+          </label>
+          {problem && <p className="error small">{problem}</p>}
+          {pick && !problem && (
+            <div className="inline">
+              <input className="pk-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`확인: "${name}" 입력`} aria-label="열어 줄 사람 이름 확인" />
+              <button type="button" className="pk-btn sm" disabled={busy || typed.trim() !== name} onClick={open}>{lateLabel(untilMs)}까지 열어 주기</button>
+            </div>
+          )}
+        </>
+      )}
+      {msg && <p className="note small" role="status">{msg}</p>}
+      {list.length > 0 && (
+        <>
+          <p className="panel-label">열어 준 사람 {list.length}명</p>
+          <ul className="plain small">
+            {list.map((x) => {
+              const st = lateState(x.until, doneOf(x.pid));
+              return (
+                <li key={x.pid}>
+                  <b>{nameOf(x.pid)}</b> · {lateLabel(x.until)}까지 · {STATE[st]}{" "}
+                  <button type="button" className="text-btn" disabled={busy} onClick={() => close(x.pid)}>닫기</button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </Panel>
   );

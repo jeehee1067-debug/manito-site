@@ -13,6 +13,7 @@ import { cardCost, cardLevel } from "../lib/scoring.js";
 import { bump } from "../lib/writes.js";
 import { progressView } from "../lib/progress.js";
 import { angelGiftStatus } from "../lib/angels.js";
+import { LATE_SLOT, lateLabel } from "../lib/late.js";
 
 // 대상 이름은 처음에 가려 둔다(사무실에서 화면을 열면 옆 사람이 볼 수 있어서). "이름 보기"를 누르면 이만큼 보인다.
 const SHOW_MS = 60 * 1000;
@@ -58,7 +59,7 @@ function CrowdProgress() {
 }
 
 export default function MyMission({ active = true }) {
-  const { myPid, nameOf, config, byPid, inbox, fromReceiver, angelInbox } = useApp();
+  const { myPid, nameOf, config, byPid, inbox, fromReceiver, angelInbox, late = 0 } = useApp();
   const [assignment, setAssignment] = useState(undefined);
   const [codes, setCodes] = useState(null);
   const [missions, setMissions] = useState({});
@@ -142,6 +143,8 @@ export default function MyMission({ active = true }) {
   const targetName = shown ? `${nameOf(receiverPid)}님` : "내 대상";
 
   const week = config.week || 1;
+  // 미션 늦게 열어 주기: 최종 지목 단계에 운영진이 나에게만 3주차 미션을 열어 준 동안(lib/late.js, 보안 규칙 lateOpen())
+  const lateOn = late > 0 && config.phase === PHASE.GUESSING && week === LATE_SLOT;
   const nextEvent = SCHEDULE.find((e) => e.date >= todayYmd());
   // 이번 주 할 일: 지금 단계에서 아직 안 한 것만
   const todo = [];
@@ -154,6 +157,7 @@ export default function MyMission({ active = true }) {
     if (pending.length > 0) todo.push({ text: `받은 미션 ${pending.length}건 인증하기`, href: "#detective" });
     if (extra.mid && !extra.mid[week]) todo.push({ text: `${week}주차 추측 남기기 (용의자 보드)`, href: "#detective" });
   }
+  if (lateOn && !missions.done?.[LATE_SLOT]) todo.push({ text: `${LATE_SLOT}주차 미션 하기 — 운영진이 ${lateLabel(late)}까지 나에게만 따로 열어 줬어요`, href: null });
   if (config.phase === PHASE.GUESSING && !progress.unknown && !progress.guessed) todo.push({ text: "최종 지목하기 (마지막 단서: 마니또의 파트 공개)", href: "#detective" });
   // 완료 알림보다 먼저 인증해서 카드를 못 본 미션: 알림이 온 뒤 카드를 확인해야 마니또의 카드 추가분이 붙는다(인증과 같은 기간)
   const cardChecks = (mine || []).filter((r) => r.cardMatch === undefined && !r.voided
@@ -202,8 +206,8 @@ export default function MyMission({ active = true }) {
         {[1, 2, 3].map((slot) => {
           const done = missions.done?.[slot] === true;
           // 미션은 지금 열린 주차만(지난 주차는 마감 — 사용자가 정함, 11/23. 보안 규칙도 같다)
-          const open = config.phase === PHASE.RUNNING && slot === week;
-          const closed = !done && (config.phase > PHASE.RUNNING || (config.phase === PHASE.RUNNING && slot < week));
+          const open = (config.phase === PHASE.RUNNING && slot === week) || (lateOn && slot === LATE_SLOT);
+          const closed = !done && !open && (config.phase > PHASE.RUNNING || (config.phase === PHASE.RUNNING && slot < week));
           const state = done ? "done" : open ? "open" : closed ? "closed" : "locked";
           return (
             <div key={slot} role="listitem" className={`stamp is-${state}`}>
@@ -251,9 +255,10 @@ export default function MyMission({ active = true }) {
           notes={missions.notes?.[slot] || 0}
           orders={fromReceiver.filter((m) => m.slot === slot)}
           allDone={missions.done || {}}
-          open={running && slot === config.week}
-          closed={(running && slot < config.week) || config.phase > PHASE.RUNNING}
-          deadline={weekDeadline(slot)?.label || ""}
+          open={(running && slot === config.week) || (lateOn && slot === LATE_SLOT)}
+          closed={!(lateOn && slot === LATE_SLOT) && ((running && slot < config.week) || config.phase > PHASE.RUNNING)}
+          deadline={lateOn && slot === LATE_SLOT ? lateLabel(late) : weekDeadline(slot)?.label || ""}
+          lateOpen={lateOn && slot === LATE_SLOT}
           phase={config.phase}
           remote={remote}
           taken={Object.entries(missions.choices || {}).filter(([s, c]) => Number(s) !== slot && c?.cardId).map(([, c]) => c.cardId)}
@@ -303,7 +308,7 @@ function HowGuide() {
   );
 }
 
-function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, notes, allDone, open, closed = false, deadline = "", phase, remote, taken = [], orders = [] }) {
+function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, notes, allDone, open, closed = false, deadline = "", lateOpen = false, phase, remote, taken = [], orders = [] }) {
   const [message, setMessage] = useState("");
   const [includeCode, setIncludeCode] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -380,7 +385,9 @@ function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, note
       await setDoc(doc(db, "progress", myPid), { doneCount: Object.values(next).filter(Boolean).length, ...bump() }, { merge: true });
       setMessage("");
     } catch (err) {
-      setError(err.code === "permission-denied" ? "지금은 미션을 보낼 수 없는 단계예요." : "보내지 못했어요. 다시 시도해 주세요.");
+      setError(err.code === "permission-denied"
+        ? (lateOpen ? "보내지 못했어요. 열어 준 시각이 지났거나 운영진의 설정이 아직 반영되지 않았어요. 운영진에게 알려 주세요." : "지금은 미션을 보낼 수 없는 단계예요.")
+        : "보내지 못했어요. 다시 시도해 주세요.");
     } finally {
       setBusy(false);
     }
@@ -405,7 +412,13 @@ function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, note
             : `${slot}주차에 열려요.`}
         </p>
       )}
-      {open && !done && deadline && (
+      {open && !done && lateOpen && (
+        <p className="small deadline-line">
+          ⏰ 운영진이 {slot}주차 미션을 <b>{deadline}까지</b> 나에게만 따로 열어 줬어요. 그 뒤에는 할 수 없어요.
+          {" "}칭찬 한 줄을 보내면 미션은 인정돼요. 카드를 함께 골랐다면 카드 추가분은 대상이 최종 지목 마감 전에 인증해야 붙으니 되도록 빨리 완료를 알려 주세요. (황금 카드를 골라도 그 주 추첨이 이미 끝났으면 추첨 대상에는 들어가지 않아요.)
+        </p>
+      )}
+      {open && !done && deadline && !lateOpen && (
         <p className="small deadline-line">
           {deadlinePassed(slot)
             ? <>⏰ {slot}주차 미션 마감 시각(<b>{deadline}</b>)이 지났어요. 곧 닫히니 지금 완료를 알려 주세요.</>
