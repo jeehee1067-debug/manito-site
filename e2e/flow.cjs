@@ -958,13 +958,14 @@ const step = (s) => console.log("▶", s);
     assert.equal(await w2.locator(".level-pick").count(), 0, "마감된 주차는 난이도를 고를 수 없다");
     assert.equal(await w2.getByRole("button", { name: "미션 완료 알리기" }).count(), 0);
     assert.equal(await k.locator(".stamp.is-closed .stamp-state:visible", { hasText: "마감" }).count(), 1, "스탬프 2주차가 '마감'");
-    await panel(k, "3주차 공통 미션").locator(".deadline-line", { hasText: `3주차 미션 마감: ${weekDeadline(3).label}` }).waitFor();
+    // 안내 마감(12/8 11:00)이 지난 뒤에 돌리면 "마감 시각(…)이 지났어요"로 보인다(이 기기 시계 기준) — 둘 다 받는다
+    await panel(k, "3주차 공통 미션").locator(".deadline-line").filter({ hasText: /3주차 미션 마감(: | 시각\()/ }).filter({ hasText: weekDeadline(3).label }).waitFor();
     // 할 일 알림도 이번 주차(3주차)만 말한다
     await tab(k, "규칙");
     const bar = await k.locator(".reminder-bar").innerText();
     assert.match(bar, /3주차 미션을 아직 완료하지 않았어요/);
     assert.ok(!bar.includes("2주차 미션"), bar);
-    assert.ok(bar.includes(`${weekDeadline(3).label} 마감`), bar);
+    assert.ok(bar.includes(`${weekDeadline(3).label} 마감`) || bar.includes(`마감 시각(${weekDeadline(3).label})이 지났어요`), bar); // 안내 마감 뒤에 돌리면 뒤쪽 문구
     console.log(`  주차별 마감: 카타의 2주차 칸 '마감됐어요(${weekDeadline(2).label})', 3주차 칸 마감 시각, 할 일 알림은 3주차만`);
   }
   let daraHard = "";
@@ -1108,9 +1109,36 @@ const step = (s) => console.log("▶", s);
   }
   // 황금 카드 추첨을 안 한 채 집계하면 알려 준다(이 흐름에서는 추첨하지 않는다 — 추첨은 gold.cjs)
   await panel(admin, "집계").getByText("2·3주차 황금 카드 추첨을 아직 안 했어요.", { exact: false }).waitFor();
+  // 소개할 후기 고르기(발표 화면에서 3등 다음에 이름 없이 한 편씩): 고르지 않으면 긴 후기부터 저절로 들어가고, 여기서는 한 편만 골라 저장한다
+  let SHARE = "";
+  {
+    const rp = panel(admin, "소개할 후기 고르기");
+    await rp.getByText("아직 고르지 않았어요.", { exact: false }).waitFor();
+    await rp.getByRole("button", { name: "후기 불러오기" }).click();
+    const items = rp.locator("ul.review-picks li");
+    await items.first().waitFor();
+    assert.ok((await rp.locator("ul.review-picks li.is-on").count()) >= 1, "처음에는 긴 후기부터 골라져 있다");
+    await rp.getByRole("button", { name: "모두 풀기" }).click();
+    assert.equal(await rp.locator("ul.review-picks li.is-on").count(), 0);
+    SHARE = (await items.first().locator(".review-pick-text").innerText()).trim();
+    await items.first().locator("input[type=checkbox]").check();
+    await rp.getByRole("button", { name: "고른 1편 저장" }).click();
+    await rp.getByText("1편을 저장했어요. 집계(다시 집계)하면 발표 화면에 들어가요.").waitFor();
+    await rp.getByText("1편을 골라 저장해 두었어요.").waitFor();
+    assert.deepEqual(fields(await readDoc("meta/reviewShow")).ids.length, 1);
+    console.log(`  소개할 후기 고르기: 후보 ${await items.count()}편 중 한 편 저장("${SHARE.slice(0, 16)}…")`);
+  }
   await admin.getByRole("button", { name: "집계하기" }).click();
   await admin.getByText(/^응모권 상위/).waitFor();
   const scoreText = (await panel(admin, "집계").locator("ul.plain").first().innerText()).replace(/\n/g, " / ");
+  {
+    // 집계가 고른 후기를 결과에 옮긴다: 글·주차·공감 수만(받는 사람·코드 없음)
+    const show = fields(await readDoc("results/public")).reviewShow;
+    assert.equal(show.length, 1);
+    assert.equal(show[0].review.trim(), SHARE);
+    assert.deepEqual(Object.keys(show[0]).sort(), ["likes", "review", "slot"], "소개하는 후기에는 이름·코드가 없다");
+    assert.match(scoreText, /소개하고 싶은 후기\(3등 다음 장면, 이름 없이\): 1편/);
+  }
   assert.match(scoreText, /송년회 칭호: 🏆 도전왕 .* · ✨ 황금손 .* · 💌 쪽지 장인 .* · 🫥 투명 마니또 /);
   assert.match(scoreText, /황금 카드 커피 쿠폰: 2주차 추첨 전 · 3주차 추첨 전/);
   {
@@ -1323,6 +1351,10 @@ const step = (s) => console.log("▶", s);
     await pres.getByText("수상자 없음 (공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)").waitFor();
   }
   await phoneBecomes(shownCount, "3등 발표");
+  // 소개하고 싶은 후기(운영 화면에서 고른 한 편): 3등 다음, 이름 없이
+  await next(); await pres.getByText("소개하고 싶은 후기 1 / 1").waitFor();
+  await pres.getByText(SHARE.slice(0, 20)).first().waitFor();
+  await pres.getByText(/익명 피드 · \d주차 미션 후기/).waitFor();
 
   // 4등(종이): 이미 상을 받은 사람이 뽑히면 거부(다시 뽑기), 남은 사람을 차례로 입력, 잘못 넣은 이름은 ✕로 지운다
   await next(); await pres.locator(".pres-title", { hasText: "4등 응모권 추첨" }).waitFor();

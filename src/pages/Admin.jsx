@@ -13,6 +13,11 @@ import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAss
 import { computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
 import { angelGiftStatus, angelQueue, angelQueueStatus, matchAngels, needyReceivers } from "../lib/angels.js";
 import { recapStats } from "../lib/recap.js";
+import { SHOW_AUTO, SHOW_MAX, autoPicks, showCandidates, showRows } from "../lib/reviewShow.js";
+import { PACK_KIND, PHOTO_ITEMS_MAX, cleanPack } from "../lib/recapPhotos.js";
+import { clearRecapPhotos, loadRecapPhotos, saveRecapPhotos } from "../lib/recapPhotoStore.js";
+import { Recap } from "./Reveal.jsx";
+import { PresenterDeco } from "../xmas.jsx";
 import { GOLD_DRAW, PRIZES, TICKET_RULES as R } from "../config/prizes.js";
 import { drawGold, goldCandidates, goldCount, goldWeekClosed, isGoldChoice } from "../lib/gold.js";
 import { secureRandom } from "../lib/random.js";
@@ -336,6 +341,8 @@ function AdminFull() {
       {phase >= PHASE.RUNNING && <MidGuesses />}
       {phase >= PHASE.RUNNING && <ClueFixLog />}
       {phase >= PHASE.RUNNING && phase <= PHASE.SCORING && <Moderation />}
+      {phase >= PHASE.GUESSING && phase <= PHASE.SCORING && <ReviewPicks />}
+      {phase >= PHASE.GUESSING && <RecapPhotos />}
       {phase === PHASE.SCORING && <Scoring />}
       {phase >= PHASE.RUNNING && <Accounts />}
       {phase >= PHASE.RUNNING && <WriteCounts />}
@@ -2785,6 +2792,15 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     reviewRank = rankReviews(likeRows, new Set(people.filter((p) => p.disqualified || !p.joined || (p.dropout && !(tickets[p.pid]?.total > 0))).map((p) => p.pid)));
     tieBreak = missionLikes(likeRows);
   }
+  // 소개하고 싶은 후기(발표 화면에서 3등 다음, 이름 없이 한 편씩 — lib/reviewShow.js). 운영자가 "소개할 후기 고르기"에서 고른 것(meta/reviewShow),
+  // 고르지 않았으면 긴 후기부터 저절로(3등 후보로 이미 소개되는 후기는 빼고)
+  let reviewShow = [];
+  if (awards) {
+    const picked = await getDoc(doc(db, "meta", "reviewShow")).then((s) => (s.exists() ? s.data().ids || [] : null)).catch(() => null);
+    const seen = new Set();
+    const topCodes = reviewRank.filter((x) => !seen.has(x.receiverPid) && seen.add(x.receiverPid)).slice(0, PRIZES.bestReview.count).map((x) => x.code);
+    reviewShow = showRows(picked, feed, { skip: topCodes.map((code) => redemptions[code]?.feedId).filter(Boolean) });
+  }
   const volunteerQueue = angelQueue(angelVolunteers, people); // 수호천사 지원 중인 사람(지원 순서)
   const stats = {
     people: people.filter((p) => p.joined && !p.dropout).length,
@@ -2822,8 +2838,234 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
   const goldRecord = awards ? await getDoc(doc(db, "meta", "goldDraw")).then((s) => (s.exists() ? s.data().weeks || {} : {})).catch(() => ({})) : {};
   const goldWinners = Object.fromEntries(GOLD_DRAW.weeks.filter((w) => goldRecord[String(w)])
     .map((w) => [String(w), goldRecord[String(w)].winners || []]));
-  const extras = { guesses: finalGuess, noticed, story, stats, bestReview: reviewRank[0] || null, reviewRank, tieBreak, angels: angelList, titles, goldWinners };
+  const extras = { guesses: finalGuess, noticed, story, stats, bestReview: reviewRank[0] || null, reviewRank, reviewShow, tieBreak, angels: angelList, titles, goldWinners };
   return { assignments, deliveries, people, tickets, extras };
+}
+
+// 소개할 후기 고르기(사용자가 정함, 12/9: "공감 상위권 말고도 길고 정성스레 쓴 후기, 소개할만한 후기를 공유하는 타임").
+// 고른 글 번호를 meta/reviewShow.ids에 둔다(운영자만 읽고 씀). 집계가 그 글들을 results/public.reviewShow로 옮긴다(이름 없이).
+// 저장한 적이 없으면 집계가 긴 후기부터 SHOW_AUTO편을 넣는다. 피드는 "후기 불러오기"를 누를 때만 읽는다(글 수만큼 읽기).
+function ReviewPicks() {
+  const [saved, setSaved] = useState(undefined); // null = 고른 적 없음(자동), [] = 소개하지 않음
+  const [feed, setFeed] = useState(null);
+  const [ids, setIds] = useState([]);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => onSnapshot(doc(db, "meta", "reviewShow"), (s) => setSaved(s.exists() ? s.data().ids || [] : null), () => setSaved(null)), []);
+  const list = useMemo(() => (feed ? showCandidates(feed) : []), [feed]);
+  async function load() {
+    setBusy(true);
+    setMsg("");
+    try {
+      const f = await readAll("feed");
+      setFeed(f);
+      setIds(saved ?? autoPicks(f));
+    } catch (err) {
+      setMsg(`후기를 읽지 못했어요(${err?.code || err?.message || "알 수 없는 오류"}).`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const toggle = (id) => setIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : cur.length < SHOW_MAX ? [...cur, id] : cur));
+  async function save(next) {
+    setBusy(true);
+    setMsg("");
+    try {
+      if (next == null) await deleteDoc(doc(db, "meta", "reviewShow"));
+      else await setDoc(doc(db, "meta", "reviewShow"), { ids: next, at: serverTimestamp() });
+      if (next != null) setIds(next);
+      setMsg(next == null ? `고른 것을 지웠어요. 집계하면 긴 후기부터 ${SHOW_AUTO}편이 저절로 들어가요.` : next.length ? `${next.length}편을 저장했어요. 집계(다시 집계)하면 발표 화면에 들어가요.` : "소개하지 않는 것으로 저장했어요. 집계(다시 집계)하면 그 장면이 빠져요.");
+    } catch (err) {
+      setMsg(`저장하지 못했어요(${err?.code || err?.message || "알 수 없는 오류"}).`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const picked = ids.map((id) => list.find((x) => x.id === id)).filter(Boolean);
+  const shown = more ? list : list.slice(0, 20);
+  return (
+    <Panel title="소개할 후기 고르기">
+      <p className="small">
+        발표 화면에서 3등 {PRIZES.bestReview.label} 다음에 <b>공감 순위와 상관없이 소개하고 싶은 후기</b>를 한 편씩 보여 줘요(한 편에 한 장면, {SHOW_MAX}편까지).
+        상·응모권과는 무관하고, 익명 피드 그대로 <b>이름 없이</b> 주차와 공감 수만 나와요. 고른 순서대로 소개돼요.
+      </p>
+      <p className="small note" role="status">
+        {saved === undefined ? "확인하는 중…" : saved === null ? `아직 고르지 않았어요. 이대로 집계하면 긴 후기부터 ${SHOW_AUTO}편이 저절로 들어가요(3등 후보 후기는 빼고).`
+          : saved.length ? `${saved.length}편을 골라 저장해 두었어요.` : "소개하지 않는 것으로 저장해 두었어요."}
+        {" "}고른 뒤에는 <b>집계(다시 집계)해야</b> 발표 화면에 들어가요.
+      </p>
+      {!feed && <button type="button" className="pk-btn sm" disabled={busy || saved === undefined} onClick={load}>후기 불러오기</button>}
+      {feed && (
+        <>
+          <p className="small">고른 후기 {picked.length} / {SHOW_MAX}편{picked.length ? `: ${picked.map((x, k) => `${k + 1}) "${x.review.slice(0, 14)}…"`).join(" ")}` : ""}</p>
+          <div className="inline">
+            <button type="button" className="pk-btn sm main" disabled={busy} onClick={() => save(ids.filter((id) => list.some((x) => x.id === id)))}>고른 {picked.length}편 저장</button>
+            <button type="button" className="pk-btn sm" disabled={busy} onClick={() => setIds(autoPicks(feed))}>긴 후기부터 {SHOW_AUTO}편 고르기</button>
+            <button type="button" className="pk-btn sm" disabled={busy} onClick={() => setIds([])}>모두 풀기</button>
+            {saved !== null && <button type="button" className="text-btn" disabled={busy} onClick={() => save(null)}>저장한 것 지우기(자동으로)</button>}
+          </div>
+          <ul className="plain review-picks">
+            {shown.map((x) => {
+              const k = ids.indexOf(x.id);
+              return (
+                <li key={x.id} className={k >= 0 ? "is-on" : undefined}>
+                  <label>
+                    <input type="checkbox" checked={k >= 0} disabled={k < 0 && ids.length >= SHOW_MAX} onChange={() => toggle(x.id)} />
+                    <span className="small"><b>{k >= 0 ? `소개 ${k + 1}번째 · ` : ""}</b>{x.slot ? `${x.slot}주차 미션` : "미션"} · {x.length}자 · ♥ {x.likes}</span>
+                  </label>
+                  <p className="review-pick-text">{x.review}</p>
+                </li>
+              );
+            })}
+          </ul>
+          {list.length > shown.length && <button type="button" className="text-btn" onClick={() => setMore(true)}>나머지 {list.length - shown.length}편도 보기(긴 순서)</button>}
+        </>
+      )}
+      {msg && <p className="note small" role="status">{msg}</p>}
+    </Panel>
+  );
+}
+
+// 결산 영상 사진(사용자가 정함, 12/9: "사진으로 공유한 후기 사진을 포함해서 3주간의 결산 소개 영상").
+// 사진과 설명은 공개 저장소가 아니라 Firestore public/recapPhotos·public/recapPhoto_{번호}에 둔다(lib/recapPhotos.js — 참여자만 읽음).
+// 사진 묶음 파일(JSON)을 올리거나 한 장씩 더한다. 발표 화면 첫 장면의 결산 영상에서 숫자 화면 뒤에 사진 화면이 이어진다.
+const fileToImage = (file) => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+  img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("사진을 열지 못했어요")); };
+  img.src = url;
+});
+// 사진을 줄여 JPEG 주소로: side = 긴 변의 최대 크기. crop = [가로, 세로]를 주면 가운데를 그 비율로 잘라 그 크기로
+function shrinkImage(img, { side = 900, crop = null, quality = 0.82 } = {}) {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (crop) {
+    const [w, h] = crop;
+    const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    canvas.width = w; canvas.height = h;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, (w - img.naturalWidth * k) / 2, (h - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
+  } else {
+    const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+    canvas.width = Math.round(img.naturalWidth * k); canvas.height = Math.round(img.naturalHeight * k);
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  }
+  return canvas.toDataURL("image/jpeg", quality);
+}
+const EMPTY_PHOTO = { date: "", title: "", caption: "", review: "" };
+function RecapPhotos() {
+  const [cur, setCur] = useState(undefined); // 지금 올라가 있는 묶음(없으면 null)
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [form, setForm] = useState(EMPTY_PHOTO);
+  const [preview, setPreview] = useState(false);
+  const packInput = useRef(null);
+  const photoInput = useRef(null);
+  const reload = () => loadRecapPhotos({ force: true }).then(setCur);
+  useEffect(() => { reload(); }, []);
+  async function run(work) {
+    setBusy(true);
+    setMsg("");
+    setError("");
+    try {
+      await work();
+      await reload();
+    } catch (err) {
+      setError(`하지 못했어요(${err?.code || err?.message || "알 수 없는 오류"}).`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const store = (pack, done) => saveRecapPhotos(pack, (n, total) => setMsg(`올리는 중… ${n} / ${total}`)).then(() => setMsg(done));
+  function onPack(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    run(async () => {
+      let raw;
+      try { raw = JSON.parse(await file.text()); } catch { throw new Error("JSON 파일을 읽지 못했어요"); }
+      const pack = cleanPack(raw);
+      if (pack.error) throw new Error(pack.error);
+      if (cur && !window.confirm(`지금 올라가 있는 사진 화면 ${cur.items.length}개를 이 파일의 ${pack.items.length}개로 바꿀까요?`)) return;
+      await store(pack, `사진 화면 ${pack.items.length}개${pack.grid ? `와 모아 보기 ${pack.grid.thumbs.length}장` : ""}을 올렸어요.`);
+    });
+  }
+  function addOne(e) {
+    e.preventDefault();
+    const file = photoInput.current?.files?.[0];
+    if (!file) { setError("사진 파일을 골라 주세요."); return; }
+    run(async () => {
+      const img = await fileToImage(file);
+      const item = { ...form, imgs: [shrinkImage(img)] };
+      const thumb = shrinkImage(img, { crop: [240, 320], quality: 0.72 });
+      const pack = cleanPack({
+        kind: PACK_KIND,
+        items: [...(cur?.items || []), item],
+        grid: { title: cur?.grid?.title || "3주 동안의 사진", sub: cur?.grid?.sub || "", thumbs: [...(cur?.grid?.thumbs || []), thumb] },
+      });
+      if (pack.error) throw new Error(pack.error);
+      await store(pack, "사진 한 장을 더했어요.");
+      setForm(EMPTY_PHOTO);
+      if (photoInput.current) photoInput.current.value = "";
+    });
+  }
+  const clearAll = () => window.confirm("결산 영상 사진을 모두 지울까요? (영상은 숫자 화면만 남아요)") && run(() => clearRecapPhotos().then(() => setMsg("모두 지웠어요.")));
+  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+  return (
+    <Panel title="결산 영상 사진">
+      <p className="small">
+        발표 화면 첫 장면 <b>"3주 결산의 시간" 영상</b>에서 숫자 화면 뒤에 사진 화면이 한 장씩 이어지고(사진 + 날짜·제목·한 줄·후기), 마지막에 모아 보기가 나와요.
+        사진은 공개 저장소가 아니라 이 사이트의 자료(로그인한 참여자·운영자만 읽음)에 저장돼요. 올린 뒤에는 휴대폰에서 새로 고치지 않아도 영상이 시작될 때 읽어요.
+      </p>
+      <p className="small note" role="status">
+        {cur === undefined ? "확인하는 중…" : cur ? `지금 사진 화면 ${cur.items.length}개${cur.grid ? `, 모아 보기 ${cur.grid.thumbs.length}장` : ""}이 올라가 있어요.` : "아직 올린 사진이 없어요(영상은 숫자 화면만 나와요)."}
+      </p>
+      {cur && (
+        <ol className="recap-admin-list">
+          {cur.items.map((x, i) => (
+            <li key={i}>
+              {x.imgs.map((src, j) => <img key={j} src={src} alt="" />)}
+              <span className="small"><b>{x.title || "(제목 없음)"}</b>{x.date ? ` · ${x.date}` : ""}{x.review ? ` · 후기 ${x.review.length}자` : ""}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="inline">
+        <input ref={packInput} type="file" accept="application/json,.json" hidden onChange={onPack} data-testid="recap-pack" />
+        <button type="button" className="pk-btn sm main" disabled={busy} onClick={() => packInput.current?.click()}>사진 묶음 파일 올리기</button>
+        {cur && <button type="button" className="pk-btn sm" disabled={busy} onClick={() => setPreview(true)}>영상 미리 보기</button>}
+        {cur && <button type="button" className="pk-btn sm ghost" disabled={busy} onClick={clearAll}>모두 지우기</button>}
+      </div>
+      <details className="how">
+        <summary>사진 한 장 더하기</summary>
+        <form className="stack tight" onSubmit={addOne}>
+          <input ref={photoInput} type="file" accept="image/*" data-testid="recap-photo" />
+          <input className="pk-input" placeholder="날짜 (예: 12/8 (화))" maxLength={20} value={form.date} onChange={set("date")} />
+          <input className="pk-input" placeholder="제목 (예: 책상 위의 깜짝 선물)" maxLength={40} value={form.title} onChange={set("title")} />
+          <input className="pk-input" placeholder="한 줄 설명" maxLength={120} value={form.caption} onChange={set("caption")} />
+          <textarea className="pk-input" rows={3} placeholder="받은 사람의 후기 (없으면 비워 두기)" maxLength={600} value={form.review} onChange={set("review")} />
+          <p className="small">사진은 긴 변 900px로 줄여 저장하고, 모아 보기에도 한 장 더해져요. 사진 화면은 {PHOTO_ITEMS_MAX}개까지. 한 장만 빼는 기능은 없어요(모두 지우고 다시 올리기).</p>
+          <button type="submit" className="pk-btn sm" disabled={busy}>이 사진 더하기</button>
+        </form>
+      </details>
+      {msg && <p className="note small" role="status">{msg}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {preview && (
+        <div className="presenter is-viewer" role="dialog" aria-label="결산 영상 미리 보기">
+          <PresenterDeco />
+          <div className="pres-stage"><Recap r={{ stats: {} }} /></div>
+          <div className="pres-controls viewer">
+            <span className="small">미리 보기 · 숫자 화면은 집계한 뒤 발표 화면에서 나와요</span>
+            <button className="pk-btn sm" onClick={() => setPreview(false)}>닫기</button>
+          </div>
+        </div>
+      )}
+    </Panel>
+  );
 }
 
 // 3등 후보: 공감 많은 순 후기에서 사람마다 가장 위의 한 편만(한 사람이 두 자리를 받지 않는다). 받는 인원 + 2명까지 보인다
@@ -2939,6 +3181,9 @@ function Scoring() {
             <li>{PRIZES.bestReview.label}({PRIZES.bestReview.count}명) 후보, 공감 많은 순: {reviewCandidates(result).length
               ? `${reviewCandidates(result).map((x) => `${nameOf(x.receiverPid)} (♥ ${x.likes ?? "-"}, 당사자 공감 제외) "${String(x.review).slice(0, 40)}…"`).join(", ")} — 위에서부터 ${PRIZES.bestReview.count}명이 받아요. 1·2등을 받는 사람은 빠지고 다음 후기가 받아요`
               : "공감을 받은 후기가 없어 수상자가 없어요"}</li>
+            <li>소개하고 싶은 후기(3등 다음 장면, 이름 없이): {(result.reviewShow || []).length
+              ? `${result.reviewShow.length}편 — ${result.reviewShow.map((x) => `"${String(x.review).slice(0, 24)}…"`).join(", ")}`
+              : result.reviewShow ? "없음" : "다시 집계하면 들어가요"} <span className="small">(바꾸려면 위 "소개할 후기 고르기"에서 저장한 뒤 다시 집계)</span></li>
             <li>송년회 칭호: {(result.titles || []).map((t) => `${t.emoji} ${t.label} ${(t.winners || []).length
               ? `${t.winners.map(nameOf).join(", ")}${t.value && t.unit ? `(${t.value}${t.unit})` : ""}` : "없음"}`).join(" · ") || "다시 집계하면 계산돼요"}</li>
             <li>황금 카드 커피 쿠폰: {GOLD_DRAW.weeks.map((w) => `${w}주차 ${result.goldWinners?.[String(w)]

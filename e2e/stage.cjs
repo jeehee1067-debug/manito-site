@@ -4,12 +4,14 @@
 // 집계 결과(results/public)는 에뮬레이터에 직접 넣는다(24명, 3개 파트. STAGE_N=50이면 50명). 이름은 모두 지어낸 것이다.
 // 사진: e2e/shots/stage(또는 STAGE_SHOTS=경로). 짝 공개는 앞의 두 쌍만 찍고 나머지는 "남은 짝 건너뛰기"로 넘긴다.
 // 화면 크기: STAGE_W·STAGE_H(기본 1280×720), 사진 배율 STAGE_DSF(기본 1). 휴대폰 크기: PHONE_W·PHONE_H(기본 390×780).
+// STAGE_PACK=경로면 결산 영상 사진으로 지어낸 그림 대신 그 사진 묶음 파일을 올린다.
 // STAGE_SOFT=1이면 넘침을 실패로 치지 않고 적기만 한다(여러 크기를 한꺼번에 살필 때).
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const H = require("./helpers.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const SHOTS = process.env.STAGE_SHOTS || path.join(__dirname, "shots", "stage");
 fs.mkdirSync(SHOTS, { recursive: true });
 const FS = `http://127.0.0.1:8080/v1/projects/${H.P}/databases/(default)/documents`;
@@ -94,6 +96,13 @@ const PARTS = ["가파트", "나파트", "다파트"];
     { code: "AAAA", review: "매주 책상에 놓인 간식과 쪽지 덕분에 3주가 정말 즐거웠어요. 누군지 너무 궁금했는데 드디어!", receiverPid: P(6), likes: 14 },
     { code: "BBBB", review: "실황 중계 쪽지 읽고 사무실에서 혼자 웃었어요. 고마워요!", receiverPid: P(9), likes: 11 },
   ];
+  // 소개하고 싶은 후기(3등 다음 장면, 이름 없이): 짧은 글·보통 글·한도(500자)에 가까운 긴 글이 모두 한 장에 들어가는지 본다
+  const LONG = "첫 주에는 책상 위에 귤 하나와 쪽지가 놓여 있었어요. 누가 두고 갔는지 한참 두리번거렸는데 아무도 눈을 안 마주치더라고요. ";
+  const reviewShow = [
+    { slot: 1, likes: 3, review: "쪽지 한 장에 하루가 달라졌어요. 고마워요, 마니또!" },
+    { slot: 2, likes: 7, review: LONG + "둘째 주에는 방탈출 쪽지를 풀다가 점심시간이 다 갔고, 마지막 답이 제 자리 서랍 손잡이에 붙어 있어서 혼자 웃었습니다. 준비하느라 얼마나 애썼을지 생각하니 마음이 따뜻해졌어요." },
+    { slot: 3, likes: 5, review: (LONG.repeat(6) + "3주 동안 매일 출근이 기다려졌어요. 정말 고마웠습니다!").slice(0, 500) },
+  ];
   const titleOf = (key, winners, value = 0) => ({ ...T.TITLES.find((t) => t.key === key), winners, value });
   const titles = [
     titleOf("challenge", [P(3), P(5)], 3),
@@ -116,11 +125,74 @@ const PARTS = ["가파트", "나파트", "다파트"];
         popular: [{ title: "방탈출 쪽지", level: "normal", gold: false, n: 9 }, { title: "마니또 카페", level: "hard", gold: true, n: 4 }, { title: "대상 책상 위에 간식 하나 몰래 두기", level: "normal", gold: false, n: 4 }],
         messages: 182, chars: 23418, notes: 46, praise: 24, toManito: 98, guesses: 61, faces: NAMES.map((n) => pidOf[n]),
       } },
-    angels: [{ angelPid: P(20), done: 1, order: 1 }], titles, goldWinners,
+    angels: [{ angelPid: P(20), done: 1, order: 1 }], titles, goldWinners, reviewShow,
   });
   await put("config/app", { phase: 5, week: 3 }, "?updateMask.fieldPaths=phase&updateMask.fieldPaths=week");
 
   await admin.reload();
+  step("결산 영상 사진: 지어낸 그림 묶음 파일을 운영 화면에서 올리고 미리 보기");
+  // 사진은 저장소에 넣지 않는다 — 여기서는 브라우저에서 그린 색 그림을 쓴다(세로 사진 600×800, 모아 보기 240×320)
+  const drawn = (w, h, hue, label) => admin.evaluate(([w2, h2, hue2, label2]) => {
+    const c = document.createElement("canvas"); c.width = w2; c.height = h2;
+    const g = c.getContext("2d");
+    const grad = g.createLinearGradient(0, 0, w2, h2);
+    grad.addColorStop(0, `hsl(${hue2} 70% 62%)`); grad.addColorStop(1, `hsl(${(hue2 + 60) % 360} 70% 38%)`);
+    g.fillStyle = grad; g.fillRect(0, 0, w2, h2);
+    g.fillStyle = "rgba(255,255,255,.85)"; g.beginPath(); g.arc(w2 / 2, h2 / 2, Math.min(w2, h2) / 4, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#222"; g.font = `bold ${Math.round(Math.min(w2, h2) / 6)}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(label2, w2 / 2, h2 / 2);
+    return c.toDataURL("image/jpeg", 0.8);
+  }, [w, h, hue, label]);
+  const PHOTO_ITEMS = [
+    { date: "11/20 (금)", title: "책상 위의 깜짝 간식", caption: "출근해 보니 간식과 쪽지가 놓여 있었어요", review: "아침부터 기분이 좋아졌어요. 누군지 몰라도 고마워요!", week: 1, likes: 6, n: 1 },
+    { date: "11/27 (금)", title: "직접 만든 상장과 그림", caption: "하나뿐인 상장을 받았어요", review: (LONG + "상장 문구를 읽다가 웃음이 터졌고, 그림까지 직접 그려 주셔서 자리에 붙여 두었어요. 볼 때마다 힘이 나요. ").repeat(2).slice(0, 300), week: 2, likes: 9, n: 2 },
+    { date: "12/4 (금)", title: "후기 없는 사진", caption: "글 없이 사진만 있는 화면", review: "", n: 1 },
+  ];
+  const packItems = [];
+  for (const [i, x] of (process.env.STAGE_PACK ? [] : PHOTO_ITEMS).entries()) {
+    const { n, ...meta } = x;
+    const imgs = [];
+    for (let j = 0; j < n; j++) imgs.push(await drawn(600, 800, i * 90 + j * 40, `${i + 1}${n > 1 ? "-" + (j + 1) : ""}`));
+    packItems.push({ ...meta, imgs });
+  }
+  const thumbs = [];
+  for (let j = 0; j < 12; j++) thumbs.push(await drawn(240, 320, j * 30, String(j + 1)));
+  const packFile = path.join(os.tmpdir(), `recap-pack-${Date.now()}.json`);
+  // STAGE_PACK=경로: 지어낸 그림 대신 그 사진 묶음 파일을 올린다(실제 사진이 한 장에 들어가는지 로컬에서 볼 때 — 사진은 STAGE_SHOTS로 저장소 밖에)
+  const pack = process.env.STAGE_PACK ? JSON.parse(fs.readFileSync(process.env.STAGE_PACK, "utf8"))
+    : { kind: "manito-recap-photos", items: packItems, grid: { title: "3주 동안의 사진", sub: "메리 크리스마스 & 새해 복 많이 받으세요", thumbs } };
+  const PHOTOS = pack.items.length, THUMBS = pack.grid.thumbs.length;
+  fs.writeFileSync(packFile, JSON.stringify(pack));
+  await H.tab(admin, "운영");
+  const photoPanel = H.panel(admin, "결산 영상 사진");
+  await photoPanel.getByText("아직 올린 사진이 없어요").waitFor();
+  {
+    // 다른 파일은 받지 않는다
+    const bad = path.join(os.tmpdir(), `recap-bad-${Date.now()}.json`);
+    fs.writeFileSync(bad, JSON.stringify({ kind: "other", items: [] }));
+    await photoPanel.locator("[data-testid=recap-pack]").setInputFiles(bad);
+    await photoPanel.getByText("결산 사진 묶음 파일이 아니에요").waitFor();
+    fs.unlinkSync(bad);
+  }
+  await photoPanel.locator("[data-testid=recap-pack]").setInputFiles(packFile);
+  await photoPanel.getByText(`사진 화면 ${PHOTOS}개와 모아 보기 ${THUMBS}장을 올렸어요.`).waitFor({ timeout: 15000 });
+  await photoPanel.getByText(`지금 사진 화면 ${PHOTOS}개, 모아 보기 ${THUMBS}장이 올라가 있어요.`).waitFor();
+  fs.unlinkSync(packFile);
+  {
+    // Firestore: 설명 문서 하나(사진은 개수만) + 사진마다 문서 하나
+    const index = await get("public/recapPhotos");
+    assert.equal(index.fields.n.integerValue, String(PHOTOS));
+    assert.equal(index.fields.items.arrayValue.values[1].mapValue.fields.imgs.integerValue, String(pack.items[1].imgs.length), "설명 문서에는 사진 수만");
+    for (let i = 0; i < PHOTOS; i++) assert.ok((await get(`public/recapPhoto_${i}`)).fields.imgs.arrayValue.values.length >= 1);
+  }
+  await photoPanel.getByRole("button", { name: "영상 미리 보기" }).click();
+  const preview = admin.locator(".presenter.is-viewer");
+  await preview.locator(".recap[data-frame=open]").waitFor();
+  await preview.locator(".recap-nav button").nth(1).click(); // 미리 보기에는 숫자 화면이 없어 열기 → 사진
+  await preview.locator(".recap[data-frame=photo0] .recap-photo-imgs img").waitFor();
+  await admin.screenshot({ path: path.join(SHOTS, "admin-recap-preview.png") });
+  await preview.getByRole("button", { name: "닫기" }).click();
+  await preview.waitFor({ state: "detached" });
+  await admin.screenshot({ path: path.join(SHOTS, "admin-recap-panel.png"), fullPage: true });
   await H.tab(admin, "결과");
   await H.panel(admin, "발표 화면").getByRole("button", { name: "발표 화면 열기" }).click();
   const pres = admin.locator(".presenter");
@@ -205,13 +277,20 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await liveSnap("recap", 600);
   await phoneLine("송년회 진행 중 : 지금 차례 1. 3주 결산의 시간");
   const frames = await pres.locator(".recap-nav button").count();
-  assert.equal(frames, 9, "결산 영상 9화면(숫자가 모두 있을 때)");
+  assert.equal(frames, 9 + PHOTOS + 1, "결산 영상: 숫자·맺음말 9화면 + 사진 화면 + 모아 보기");
   await pres.locator(".recap[data-frame=people]").waitFor({ timeout: 7000 }); // 저절로 넘어감
   for (let j = 0; j < frames; j++) {
     await pres.locator(".recap-nav button").nth(j).click();
     const f = await pres.locator(".recap").getAttribute("data-frame");
     await snap(`recap-${j}-${f}`);
+    if (f.startsWith("photo") || f === "grid") {
+      // 사진 화면은 휴대폰(세로)에서도 한 장에 들어가야 한다: 따라 보는 휴대폰에서 같은 화면을 골라 찍는다
+      await live(phoneA).locator(".recap-nav button").nth(j).click();
+      await live(phoneA).locator(`.recap[data-frame=${f}] img`).first().waitFor();
+      await liveSnap(`recap-${f}`, 1200);
+    }
   }
+  assert.equal(await pres.locator(".recap[data-frame=outro]").count(), 1, "마지막은 맺음말");
   await pres.locator(".recap .pres-title", { hasText: "3주 동안 정말 고마웠어요!" }).waitFor();
   const words = await pres.locator(".recap").innerText().catch(() => "");
   for (const n of NAMES) assert.ok(!words.includes(n), "결산 영상에 이름이 없다");
@@ -325,6 +404,27 @@ const PARTS = ["가파트", "나파트", "다파트"];
     if (k === 0) await fx("review-burst", 1650);
     await snap(`best-review-${k}`);
   }
+  for (let k = 0; k < reviewShow.length; k++) { // 소개하고 싶은 후기: 한 편에 한 장면, 이름 없이
+    await next();
+    await pres.getByText(`소개하고 싶은 후기 ${k + 1} / ${reviewShow.length}`).waitFor();
+    await pres.getByText(reviewShow[k].review.slice(0, 20)).first().waitFor();
+    await pres.getByText(`익명 피드 · ${reviewShow[k].slot}주차 미션 후기 · ♥ ${reviewShow[k].likes}`).waitFor();
+    const said = await pres.locator(".pres-stage").innerText();
+    for (const n of NAMES) assert.ok(!said.includes(n), "소개하는 후기 장면에 이름이 없다");
+    await snap(`share-${k}`);
+    await live(phoneA).getByText(`소개하고 싶은 후기 ${k + 1} / ${reviewShow.length}`).waitFor({ timeout: 8000 });
+    await liveSnap(`share-${k}`, 300);
+  }
+  // 결과 탭 목록에도 "소개한 후기"와 "결산 영상 다시 보기"(숫자와 사진)
+  await H.panel(phoneB, "소개한 후기").getByText("3주 동안 매일 출근이 기다려졌어요").waitFor({ timeout: 8000 });
+  await phoneShot("2b-share");
+  await H.panel(phoneB, "3주 결산 영상").getByRole("button", { name: "▶ 결산 영상 다시 보기" }).click();
+  await live(phoneB).locator(".recap[data-frame=open]").waitFor();
+  assert.equal(await live(phoneB).locator(".recap-nav button").count(), frames, "다시 보기도 같은 화면 수");
+  await live(phoneB).locator(".recap-nav button").nth(frames - 2).click();
+  await live(phoneB).locator(".recap[data-frame=grid] img").first().waitFor();
+  await live(phoneB).getByRole("button", { name: "닫기" }).click();
+  await live(phoneB).waitFor({ state: "detached" });
   const pick = async (name) => {
     await pres.locator(".name-input").first().fill(name);
     await pres.locator(".name-hits button", { hasText: name }).first().click();
@@ -410,7 +510,7 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await H.tab(phoneB, "피드"); await H.tab(phoneB, "결과");
   await H.panel(phoneB, "추첨·시상").waitFor();
   assert.equal(await live(phoneB).count(), 0, "발표가 끝난 뒤에는 따라 보기가 뜨지 않는다");
-  console.log(`  사진 ${shot}장 + 휴대폰 목록 7장 + 따라 보기 ${liveShots}장: ${SHOTS}`);
+  console.log(`  사진 ${shot}장 + 휴대폰 목록 8장 + 따라 보기 ${liveShots}장: ${SHOTS}`);
 
   await browser.close();
   console.log("\n콘솔 오류·경고", errors.length, "건"); errors.slice(0, 8).forEach((e) => console.log("  ", e));

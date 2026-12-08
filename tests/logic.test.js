@@ -2518,3 +2518,78 @@ test("늦게 열어 주기: 주차·시간 한도가 보안 규칙과 같고, �
   assert.ok(block.includes(`duration.value(${LATE_MAX_HOURS}, 'h')`), "규칙의 시간 한도와 LATE_MAX_HOURS");
   assert.ok(BACKUP_COLS.includes("lateOpen"));
 });
+
+test("소개하고 싶은 후기: 긴 후기부터, 무효·가린 글은 빼고, 고른 순서대로, 이름 없이", async () => {
+  const { SHOW_AUTO, SHOW_MAX, autoPicks, reviewSize, showCandidates, showRows } = await import("../src/lib/reviewShow.js");
+  const long = (n, ch = "가") => ch.repeat(n);
+  const feed = {
+    a: { slot: 1, review: long(40), likes: 9 },
+    b: { slot: 2, review: long(300), likes: 1 },
+    c: { slot: 3, review: `${long(100)} \n ${long(100)}`, likes: 0 }, // 띄어쓰기·줄바꿈은 길이에 안 센다(200자)
+    d: { slot: 2, review: long(450), likes: 2, voided: true },
+    e: { slot: 2, review: long(440), likes: 2, hidden: true },
+    f: { slot: 1, review: "  ", likes: 3 },
+    g: { slot: 3, review: long(300), likes: 5 }, // b와 길이가 같으면 공감 많은 글이 먼저
+  };
+  assert.deepEqual(showCandidates(feed).map((x) => x.id), ["g", "b", "c", "a"]);
+  assert.deepEqual(showCandidates(feed, { skip: ["g"] }).map((x) => x.id), ["b", "c", "a"]);
+  assert.deepEqual(autoPicks(feed, { limit: 2 }), ["g", "b"]);
+  // 고르지 않았으면(null) 긴 후기부터 저절로(3등 후보는 빼고), 고른 것이 있으면 그 순서대로. 무효·가린 글·없는 글·겹친 것은 빠진다
+  assert.deepEqual(showRows(null, feed, { skip: ["g"] }).map((x) => x.review.length), [300, 201 + 2, 40]);
+  const rows = showRows(["a", "d", "zz", "c", "a"], feed);
+  assert.deepEqual(rows.map((x) => x.slot), [1, 3]);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ["likes", "review", "slot"], "받는 사람·코드·글 번호는 넣지 않는다");
+  assert.deepEqual(showRows([], feed), [], "빈 목록 = 소개하지 않음");
+  const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`m${i}`, { slot: 1, review: long(50 + i) }]));
+  assert.equal(showRows(null, many).length, SHOW_AUTO);
+  assert.equal(showRows(Object.keys(many), many).length, SHOW_MAX);
+  assert.deepEqual([reviewSize(long(50)), reviewSize(long(200)), reviewSize(long(300)), reviewSize(long(500))], ["s", "m", "l", "xl"]);
+  // 발표 장면: 3등 후기 장면 다음에 한 편에 한 장면, 편 수만큼(집계 때 정해짐)
+  const r = { pairs: [{ giverPid: "A", receiverPid: "B" }, { giverPid: "B", receiverPid: "A" }], reviewRank: [{ code: "X" }], reviewShow: rows };
+  const ids = buildSlides(r, (x) => x).map((x) => x.id);
+  assert.deepEqual(ids.slice(ids.indexOf("bestReview0") + 1, ids.indexOf("bestReview0") + 4), ["share0", "share1", "draw_t4"]);
+  assert.ok(!buildSlides({ ...r, reviewShow: [] }, (x) => x).some((x) => x.type === "share"));
+  assert.ok(!buildSlides({ ...r, reviewShow: undefined }, (x) => x).some((x) => x.type === "share"), "예전 집계에는 장면이 없다");
+});
+
+test("결산 영상 사진: 묶음 모양 확인, 문서로 나누기·다시 묶기, 화면 이름과 시간", async () => {
+  const { PACK_KIND, PHOTO_ITEMS_MAX, DOC_BYTES_MAX, INDEX_ID, cleanPack, isImage, joinPack, packDocs, photoDocId, photoFrames, photoMs, photoSize } = await import("../src/lib/recapPhotos.js");
+  const img = "data:image/jpeg;base64,AAAA";
+  assert.ok(isImage(img) && isImage("data:image/png;base64,ab+/=="));
+  for (const bad of ["https://example.com/a.jpg", "javascript:alert(1)", "data:text/html;base64,AAAA", "data:image/svg+xml;base64,AAAA", `${img}" onerror="x`, "", null]) assert.ok(!isImage(bad), String(bad));
+  assert.match(cleanPack({ items: [] }).error, /묶음 파일이 아니/);
+  assert.match(cleanPack({ kind: PACK_KIND, items: [] }).error, /한 장도/);
+  assert.match(cleanPack({ kind: PACK_KIND, items: [{ imgs: ["https://x/y.jpg"] }] }).error, /1번째/);
+  assert.match(cleanPack({ kind: PACK_KIND, items: [{ imgs: [img, img, img] }] }).error, /1번째/);
+  assert.match(cleanPack({ kind: PACK_KIND, items: Array(PHOTO_ITEMS_MAX + 1).fill({ imgs: [img] }) }).error, /까지/);
+  assert.match(cleanPack({ kind: PACK_KIND, items: [{ imgs: [`data:image/jpeg;base64,${"A".repeat(DOC_BYTES_MAX)}`] }] }).error, /너무 커/);
+  assert.match(cleanPack({ kind: PACK_KIND, items: [{ imgs: [img] }], grid: { thumbs: ["x"] } }).error, /모아 보기/);
+  const pack = cleanPack({
+    kind: PACK_KIND,
+    items: [
+      { date: " 12/1 (화) ", title: "제목".repeat(40), caption: "한 줄", review: "후기", week: "3", likes: 5, imgs: [img], extra: "버림" },
+      { title: "둘", week: 9, likes: -1, imgs: [img, img] },
+    ],
+    grid: { title: "모아 보기", sub: "고마워요", thumbs: [img, img, img] },
+  });
+  assert.ok(!pack.error);
+  assert.deepEqual([pack.items[0].date, pack.items[0].title.length, pack.items[0].week, pack.items[0].likes, "extra" in pack.items[0]], ["12/1 (화)", 40, 3, 5, false]);
+  assert.deepEqual([pack.items[1].week, pack.items[1].likes, pack.items[1].review], [null, null, ""]);
+  const docs = packDocs(pack);
+  assert.deepEqual(docs.photos.map((p) => p.id), [photoDocId(0), photoDocId(1)]);
+  assert.deepEqual(docs.index.items.map((x) => x.imgs), [1, 2], "설명 문서에는 사진 수만(사진은 문서마다 따로)");
+  assert.equal(docs.index.n, 2);
+  assert.notEqual(INDEX_ID, photoDocId(0));
+  const back = joinPack(docs.index, docs.photos.map((p) => p.data));
+  assert.deepEqual(back.items.map((x) => x.imgs.length), [1, 2]);
+  assert.equal(back.grid.thumbs.length, 3);
+  // 사진 문서를 못 읽은 화면은 빠지고, 이상한 주소는 걸러진다
+  assert.deepEqual(joinPack(docs.index, [null, { imgs: ["javascript:x", img] }]).items.map((x) => [x.title, x.imgs.length]), [["둘", 1]]);
+  assert.equal(joinPack(null), null);
+  assert.equal(joinPack({ items: [] }), null);
+  assert.deepEqual(photoFrames(back), ["photo0", "photo1", "grid"]);
+  assert.deepEqual(photoFrames(null), []);
+  assert.deepEqual(photoFrames({ items: [back.items[0]], grid: null }), ["photo0"]);
+  assert.ok(photoMs({ review: "" }) >= 6000 && photoMs({ review: "가".repeat(600) }) <= 14000 && photoMs({ review: "가".repeat(200) }) > photoMs({ review: "" }));
+  assert.deepEqual([photoSize({ review: "" }), photoSize({ review: "가".repeat(150) }), photoSize({ review: "가".repeat(300) })], ["s", "m", "l"]);
+});

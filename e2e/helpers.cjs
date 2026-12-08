@@ -129,8 +129,8 @@ async function runAwards(admin, { seed, nameOf, pickGrand, onSlide }) {
   await pres.getByRole("button", { name: `숫자 ${seed}로 확정` }).click();
   await pres.getByText(`추첨 숫자 ${seed} · 다음 장면부터 시상합니다`).waitFor({ timeout: 8000 });
   const before = S.resolvePrizes({ ...(await prizeInput()), withGrand: false });
-  // 2등(한 명씩)·3등 장면
-  for (let k = 0; k < 8; k++) {
+  // 2등(한 명씩)·3등·소개하고 싶은 후기(10편까지) 장면
+  for (let k = 0; k < 20; k++) {
     await next();
     if (onSlide) await onSlide(pres, before);
     if (await pres.locator(".pres-title", { hasText: S.PAPER_TIERS[0].label }).count()) break;
