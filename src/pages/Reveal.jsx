@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { doc, onSnapshot, runTransaction, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { db } from "../firebase.js";
 import { useApp, Loading } from "../App.jsx";
@@ -7,6 +7,9 @@ import { GOLD_DRAW, PRIZES, TICKET_RULES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS, PRIZE_ORDER, drawOnline, resolvePrizes, verifyOnline } from "../lib/scoring.js";
 import { PROGRAM, angelIntro, buildSlides, liveIndex, onlineShown, revealedUpTo, stageInfo } from "../lib/reveal.js";
 import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
+import { reviewSize } from "../lib/reviewShow.js";
+import { photoFrames, photoMs, photoSize } from "../lib/recapPhotos.js";
+import { loadRecapPhotos, loadedRecapPhotos } from "../lib/recapPhotoStore.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
 import { PresenterDeco } from "../xmas.jsx";
 import { Burst, Flash, FxLayer, Rain, Rays, fxSeen, markFx } from "./Fx.jsx";
@@ -275,6 +278,7 @@ export default function Reveal() {
   const sawLive = useRef(false);
   const [dry, setDry] = useState(false); // 집계 단계의 미리 보기(아무것도 저장하지 않는다)
   const [watching, setWatching] = useState(false); // 운영자·공동 운영자가 보기 전용으로 따라 볼 때
+  const [replay, setReplay] = useState(false); // 결산 영상 다시 보기(발표에서 지나간 뒤)
 
   useEffect(() => onSnapshot(resultRef(), (s) => setR(s.exists() ? s.data() : null), () => setR(null)), []);
   // 발표 화면이 남기는 진행 표시(public/stage — StageBar와 같은 문서라 읽기가 늘지 않는다): 6등을 한 명씩 공개할 때 지금까지 공개한 수
@@ -420,6 +424,16 @@ export default function Reveal() {
       {presenting && <Presenter r={r} slides={slides} onClose={() => setPresenting(false)} />}
       {dry && <Presenter r={r} slides={slides} onClose={() => setDry(false)} dry />}
       {showLive && <LiveView r={r} slides={slides} stage={stage} onClose={() => (isAdmin ? setWatching(false) : setLiveClosed(true))} />}
+      {replay && (
+        <div className="presenter is-viewer" role="dialog" aria-label="3주 결산 영상">
+          <PresenterDeco />
+          <div className="pres-stage"><Recap r={r} /></div>
+          <div className="pres-controls viewer">
+            <span className="small">3주 결산 영상 · 저절로 넘어가요</span>
+            <button className="pk-btn sm" onClick={() => setReplay(false)}>닫기</button>
+          </div>
+        </div>
+      )}
     <div className="reveal-page">
 
       {isAdmin && config.phase === PHASE.REVEAL && (
@@ -546,6 +560,24 @@ export default function Reveal() {
         </Panel>
       )}
 
+      {(r.reviewShow || []).some((_, k) => shown.has(`share${k}`)) && (
+        <Panel title="소개한 후기">
+          <p className="small">공감 순위와 상관없이 송년회에서 함께 읽은 후기예요(익명 피드 그대로 이름은 없어요).</p>
+          <div className="wall">
+            {r.reviewShow.map((x, k) => (shown.has(`share${k}`) ? (
+              <Dialogue key={k} speaker={`익명 피드${x.slot ? ` · ${x.slot}주차 후기` : ""}${x.likes ? ` · ♥ ${x.likes}` : ""}`}>{x.review}</Dialogue>
+            ) : null))}
+          </div>
+        </Panel>
+      )}
+
+      {shown.has("intro") && (
+        <Panel title="3주 결산 영상">
+          <p className="small">송년회에서 함께 본 결산 영상(숫자와 사진)을 다시 볼 수 있어요.</p>
+          <button type="button" className="pk-btn sm" onClick={() => setReplay(true)}>▶ 결산 영상 다시 보기</button>
+        </Panel>
+      )}
+
       {shown.has("parts") && (r.partBoard || []).length > 0 && (
         <Panel title="파트 대항전 최종 순위">
           <p className="small">받는 사람이 인증한 미션 기준 완수율이에요. 1위 파트는 내 미션이 {TICKET_RULES.partBonusMinMissions}건 이상 인증된 파트원 모두 응모권 +{TICKET_RULES.partBonus}장을 받았어요.</p>
@@ -639,6 +671,7 @@ const DRY_CTX = { stage: null, dry: true };
 function Presenter({ r, slides, onClose, dry = false }) {
   const { nameOf } = useApp();
   useWakeLock(); // 넘기는 기기(아이패드)도 진행 중에 화면이 꺼지지 않게
+  useEffect(() => { loadRecapPhotos(); }, []); // 결산 영상의 사진을 미리 읽어 둔다
   const [i, setI] = useState(() => (dry ? 0 : Math.min(r.step ?? 0, slides.length - 1)));
   const [auto, setAuto] = useState(false);
   const rootRef = useRef(null);
@@ -743,6 +776,7 @@ function Presenter({ r, slides, onClose, dry = false }) {
 function LiveView({ r, slides, stage, onClose }) {
   const { nameOf } = useApp();
   useWakeLock();
+  useEffect(() => { loadRecapPhotos(); }, []); // 결산 영상의 사진을 미리 읽어 둔다(영상 장면이 오기 전에)
   const i = liveIndex(r, slides, stage);
   const slide = slides[i];
   const pairCount = slides.filter((x) => x.type === "pairShow").length;
@@ -807,9 +841,55 @@ function CountUp({ to = 0, ms = 1100 }) {
 // 숫자는 집계 때 정해진다(results/public.stats, stats.recap — lib/recap.js). 이름·짝·파트별 숫자는 없다(짝 공개 전 장면).
 // 한 화면씩 RECAP_MS마다 넘어가고 마지막 화면에서 멈춘다. 아래 점을 누르면 그 화면으로 간다. 다음 장면은 평소처럼 "다음 ▶".
 const RECAP_MS = 4500;
+const RECAP_GRID_MS = 9000; // 사진 모아 보기 화면
 const LEVEL_TILES = [["easy", "쉬움"], ["normal", "보통"], ["hard", "도전"], ["gold", "✨ 황금"], ["praise", "칭찬만"]];
 const ymd = (d) => { const [, m, dd] = d.split("-").map(Number); return `${m}.${dd}`; };
-function recapFrames(r) {
+// 결산 사진(운영 화면 "결산 영상 사진"에서 올린 것 — lib/recapPhotos.js). 없으면 null이고 영상은 숫자 화면만 흘러간다
+// 한 장에 안 들어가면 글씨·사진을 조금씩 줄인다(--fit: 1 → 0.5, styles.css가 이 값을 곱한다).
+// 후기는 줄바꿈이 많으면 글자 수가 적어도 길어서(실제 후기에서 봄), 글자 수로 정한 크기만으로는 좁은 휴대폰에서 넘친다.
+// 사진이 그려진 뒤·글꼴을 받은 뒤·화면 크기가 바뀐 뒤에 다시 잰다.
+function useFit(deps) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const stage = el?.closest(".pres-stage");
+    if (!el || !stage) return undefined;
+    let on = true;
+    const fit = () => {
+      if (!on) return;
+      let k = 1;
+      el.style.setProperty("--fit", "1");
+      const before = stage.scrollHeight;
+      while (k > 0.5 && stage.scrollHeight > stage.clientHeight + 1) {
+        k -= 0.05;
+        el.style.setProperty("--fit", k.toFixed(2));
+      }
+      // 줄여도 달라지지 않으면(넘치는 까닭이 이 글·사진이 아니면) 원래 크기로 둔다
+      if (stage.scrollHeight > stage.clientHeight + 1 && before - stage.scrollHeight < 2) el.style.setProperty("--fit", "1");
+    };
+    fit();
+    const imgs = [...el.querySelectorAll("img")];
+    imgs.forEach((img) => img.addEventListener("load", fit));
+    window.addEventListener("resize", fit);
+    document.fonts?.ready?.then(fit).catch(() => {});
+    return () => {
+      on = false;
+      imgs.forEach((img) => img.removeEventListener("load", fit));
+      window.removeEventListener("resize", fit);
+    };
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  return ref;
+}
+function useRecapPhotos() {
+  const [photos, setPhotos] = useState(() => loadedRecapPhotos() || null);
+  useEffect(() => {
+    let on = true;
+    loadRecapPhotos().then((v) => { if (on) setPhotos(v); });
+    return () => { on = false; };
+  }, []);
+  return photos;
+}
+function recapFrames(r, photos) {
   const s = r.stats || {};
   const x = s.recap || null;
   const f = ["open"];
@@ -820,17 +900,21 @@ function recapFrames(r) {
   if (x?.messages > 0) f.push("words");
   if (s.reviews != null) f.push("feed");
   if (x?.guesses > 0 || s.angelMissions > 0) f.push("guess");
+  f.push(...photoFrames(photos)); // 사진 화면(사진마다 하나)과 모아 보기 — 숫자 화면 뒤, 맺음말 앞
   f.push("outro");
   return f;
 }
-function Recap({ r }) {
-  const frames = recapFrames(r);
+export function Recap({ r }) {
+  const photos = useRecapPhotos();
+  const frames = recapFrames(r, photos);
   const [k, setK] = useState(0);
+  const photoOf = (name) => (name?.startsWith("photo") ? photos?.items[Number(name.slice(5))] : null);
   useEffect(() => {
     if (k >= frames.length - 1) return undefined;
-    const t = setTimeout(() => setK(k + 1), k === 0 ? 3500 : RECAP_MS);
+    const name = frames[k];
+    const t = setTimeout(() => setK(k + 1), k === 0 ? 3500 : photoOf(name) ? photoMs(photoOf(name)) : name === "grid" ? RECAP_GRID_MS : RECAP_MS);
     return () => clearTimeout(t);
-  }, [k, frames.length]);
+  }, [k, frames.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const s = r.stats || {};
   const x = s.recap || {};
   const start = SCHEDULE.find((e) => e.kind === "week")?.date;
@@ -839,6 +923,7 @@ function Recap({ r }) {
   const doneTotal = Object.values(x.levels || {}).reduce((a, b) => a + b, 0);
   const people = x.faces || [...new Set((r.pairs || []).map((p) => p.giverPid))];
   const f = frames[k];
+  const fitRef = useFit([f, photos]);
   let body;
   if (f === "open") {
     body = (
@@ -938,6 +1023,36 @@ function Recap({ r }) {
         {s.angelMissions > 0 && <p className="pres-sub">마니또가 바빴던 분을 위한 수호천사 미션도 <b>{s.angelMissions}</b>번</p>}
       </>
     );
+  } else if (photoOf(f)) {
+    // 사진 화면: 사진(한두 장) + 날짜·제목·한 줄 + 받은 사람의 후기. 세로 화면에서는 사진이 위로 간다
+    const it = photoOf(f);
+    body = (
+      <div ref={fitRef} className={`recap-photo sz-${photoSize(it)}${it.imgs.length > 1 ? " two" : ""}`}>
+        <div className="recap-photo-imgs">{it.imgs.map((src, j) => <img key={j} src={src} alt="" />)}</div>
+        <div className="recap-photo-text">
+          {it.date && <span className="recap-date">{it.date}</span>}
+          {it.title && <h2 className="pres-h2">{it.title}</h2>}
+          {it.caption && <p className="pres-sub">{it.caption}</p>}
+          {it.review && (
+            <blockquote className="recap-review">
+              {it.review}
+              <footer>받은 사람의 후기{it.week ? ` · ${it.week}주차 미션` : ""}{it.likes ? ` · ♥ ${it.likes}` : ""}</footer>
+            </blockquote>
+          )}
+        </div>
+      </div>
+    );
+  } else if (f === "grid") {
+    const g = photos.grid;
+    body = (
+      <>
+        {g.title && <h2 className="pres-h2">{g.title}</h2>}
+        <div className={`recap-grid${g.thumbs.length > 12 ? " many" : ""}`} style={{ "--cols": Math.min(8, Math.max(3, Math.ceil(g.thumbs.length / 2))) }}>
+          {g.thumbs.map((src, j) => <img key={j} src={src} alt="" style={{ animationDelay: `${Math.min(j * 90, 1500)}ms` }} />)}
+        </div>
+        {g.sub && <p className="pres-sub gold">{g.sub}</p>}
+      </>
+    );
   } else {
     body = (
       <>
@@ -949,11 +1064,27 @@ function Recap({ r }) {
   return (
     <div className="pres-center wide recap" data-frame={f}>
       <div className="recap-frame" key={f}>{body}</div>
-      <div className="recap-nav" role="group" aria-label="결산 영상">
+      <div className={frames.length > 12 ? "recap-nav many" : "recap-nav"} role="group" aria-label="결산 영상">
         {frames.map((name, j) => (
           <button key={name} type="button" className={j === k ? "is-on" : j < k ? "is-done" : ""} aria-label={`결산 ${j + 1}번째 화면`} aria-current={j === k ? "step" : undefined} onClick={() => setK(j)} />
         ))}
       </div>
+    </div>
+  );
+}
+
+// 소개하고 싶은 후기: 상과 무관하게 한 편씩, 익명 피드 그대로 이름 없이(주차와 공감 수만).
+// 글이 길수록 글씨를 줄이고(reviewSize), 그래도 넘치면 더 줄여(useFit) 한 장에 담는다
+function ShareSlide({ r, k }) {
+  const list = r.reviewShow || [];
+  const rv = list[k] || {};
+  const fitRef = useFit([k, rv.review]);
+  return (
+    <div className="pres-center wide">
+      <p className="pres-kicker">소개하고 싶은 후기 <span className="pres-count">{k + 1} / {list.length}</span></p>
+      {k === 0 && <p className="pres-sub">공감 순위와 상관없이, 정성이 가득했던 후기를 함께 읽어요</p>}
+      <blockquote ref={fitRef} className={`pres-quote share sz-${reviewSize(rv.review)}`}>{rv.review}</blockquote>
+      <p className="pres-sub">익명 피드{rv.slot ? ` · ${rv.slot}주차 미션 후기` : ""}{rv.likes ? ` · ♥ ${rv.likes}` : ""}</p>
     </div>
   );
 }
@@ -1129,6 +1260,8 @@ function Slide({ r, slide, nameOf, pairCount }) {
         </div>
       );
     }
+    case "share":
+      return <ShareSlide r={r} k={slide.k} />;
     case "best": {
       // 발표할 때의 모습(1등을 뽑기 전). 1등과 겹쳐 바뀐 자리는 "겹친 자리 다시 채우기" 장면에서 보여 준다
       const before = resolvePrizes({ ...prizeInput(r), withGrand: false });

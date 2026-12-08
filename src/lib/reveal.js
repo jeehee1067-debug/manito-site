@@ -78,6 +78,9 @@ export function buildSlides(r, nameOf) {
   if ((r.reviewRank || []).length > 0 || r.bestReview) {
     for (let k = PRIZES.bestReview.count - 1; k >= 0; k--) add(5, { id: `bestReview${k}`, type: "bestReview", rank: k });
   }
+  // 소개하고 싶은 후기(사용자가 정함, 12/9: 공감 상위권 말고도 길고 정성스러운 후기를 나누는 시간). 한 편에 한 장면, 이름 없이.
+  // 집계 때 정해진 편 수(results/public.reviewShow — lib/reviewShow.js)만큼이라 진행 중에 장면 수가 바뀌지 않는다
+  (r.reviewShow || []).forEach((_, k) => add(5, { id: `share${k}`, type: "share", k }));
   [...PAPER_TIERS, PRIZES.grand].forEach((d) => add(5, { id: `draw_${d.key}`, type: "paper", prize: d }));
   add(5, { id: "refill", type: "refill" });
   add(5, { id: `draw_${ONLINE_PRIZE.key}`, type: "online", prize: ONLINE_PRIZE });
