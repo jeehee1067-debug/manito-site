@@ -1,9 +1,10 @@
 // 송년회 발표 화면의 모든 장면을 노트북(1280×720) 크기로 차례로 띄워 사진을 남기고, 한 장에 들어가는지(스크롤 없음) 확인한다.
 // 식순 장면(오늘의 식순·카드 쓰기·식순 제목), 결산 영상(식순 1번, 화면마다), 휴대폰 맨 위 "송년회 진행 중 : 지금 차례 …" 줄과
 // 짝 공개 때의 "내 차례" 알림(첫 주인공, 방금 공개된 마니또)도 확인한다.
-// 집계 결과(results/public)는 에뮬레이터에 직접 넣는다(24명, 3개 파트). 이름은 모두 지어낸 것이다.
+// 집계 결과(results/public)는 에뮬레이터에 직접 넣는다(24명, 3개 파트. STAGE_N=50이면 50명). 이름은 모두 지어낸 것이다.
 // 사진: e2e/shots/stage(또는 STAGE_SHOTS=경로). 짝 공개는 앞의 두 쌍만 찍고 나머지는 "남은 짝 건너뛰기"로 넘긴다.
-// 화면 크기: STAGE_W·STAGE_H(기본 1280×720), 사진 배율 STAGE_DSF(기본 1).
+// 화면 크기: STAGE_W·STAGE_H(기본 1280×720), 사진 배율 STAGE_DSF(기본 1). 휴대폰 크기: PHONE_W·PHONE_H(기본 390×780).
+// STAGE_SOFT=1이면 넘침을 실패로 치지 않고 적기만 한다(여러 크기를 한꺼번에 살필 때).
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const H = require("./helpers.cjs");
@@ -19,6 +20,12 @@ const put = async (p, obj, mask = "") => { const r = await fetch(`${FS}/${p}${ma
 const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).then((r) => r.json()).then((j) => j.documents || []);
 
 const NAMES = "강도윤 권서아 남궁민 노하린 류지안 문채원 백시우 서윤호 송다인 신우진 안소율 양태오 엄지후 오세린 유하준 윤아린 임도현 장예린 전시원 정하율 조은우 차민서 최지아 홍서진".split(" ");
+// STAGE_N=50처럼 주면 지어낸 이름을 더해 실제 인원에 가까운 수로 돌린다(사람이 많은 장면도 한 장에 들어가는지). 54명까지
+const MORE_FAMILY = "고 구 금 길 도 마 모 민 방 변 봉 석 선 설 소 심 어 여 연 염 예 옥 왕 우 원 위 육 은 인 제".split(" ");
+const MORE_GIVEN = "가온 나래 다솜 라온 마루 새봄 한결 하늘".split(" ");
+const WANT = Math.min(Number(process.env.STAGE_N || NAMES.length), NAMES.length + MORE_FAMILY.length);
+for (let k = 0; NAMES.length < WANT; k++) NAMES.push(MORE_FAMILY[k] + MORE_GIVEN[k % MORE_GIVEN.length]);
+const BIG = NAMES.length > 24;
 const PARTS = ["가파트", "나파트", "다파트"];
 
 (async () => {
@@ -41,9 +48,19 @@ const PARTS = ["가파트", "나파트", "다파트"];
   const giverOfName = Object.fromEntries(pairs.map((p) => [nameOf[p.receiverPid], nameOf[p.giverPid]]));
   const FIRST = [...NAMES].sort((a, b) => a.localeCompare(b, "ko"))[0];
   const SECOND = giverOfName[FIRST];
-  const phoneA = await mk(FIRST, { width: 390, height: 780 });
+  // 휴대폰 크기: 기본은 세로 폰. PHONE_W·PHONE_H로 폴드(344×882, 펼치면 690×829)·태블릿(834×1194)도 돌려 본다
+  const PHONE = { width: Number(process.env.PHONE_W || 390), height: Number(process.env.PHONE_H || 780) };
+  // 휴대폰 화면이 옆으로 넘치지 않는지(가로 스크롤이 생기면 글이 잘려 보인다)
+  const noSide = async (page, what) => {
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (over > 1) {
+      if (process.env.STAGE_SOFT) console.log(`  [옆으로 넘침] ${what}: ${over}px`);
+      else assert.fail(`${what}: 휴대폰 화면이 옆으로 ${over}px 넘쳐요`);
+    }
+  };
+  const phoneA = await mk(FIRST, PHONE);
   await H.signup(phoneA, inv[FIRST], "first@example.com");
-  const phoneB = await mk(SECOND, { width: 390, height: 780 });
+  const phoneB = await mk(SECOND, PHONE);
   await H.signup(phoneB, inv[SECOND], "second@example.com");
   console.log(`  휴대폰: 첫 주인공 ${FIRST}, 그 마니또 ${SECOND}`);
   for (let k = 1; k <= N; k++) await put(`avatars/${P(k)}`, { avatar: (k * 3) % 8, n: 1 });
@@ -64,7 +81,7 @@ const PARTS = ["가파트", "나파트", "다파트"];
     { slot: 2, level: ["normal", "hard"][i % 2], text: card(["normal", "hard"][i % 2], i + 1), done: true, redeemed: i % 5 !== 0 },
     { slot: 3, level: i % 3 === 0 ? "praise" : "hard", text: i % 3 === 0 ? "올해의 칭찬 한 줄" : card("hard", i + 2), done: true, redeemed: i % 4 !== 0 },
   ]]));
-  const praises = pairs.slice(0, 18).map((p, i) => ({ receiverPid: p.receiverPid, message: [
+  const praises = pairs.slice(0, BIG ? N - 5 : 18).map((p, i) => ({ receiverPid: p.receiverPid, message: [
     "회의 때마다 차분하게 정리해 주셔서 늘 든든했어요. 올해도 정말 고생 많으셨어요!",
     "웃는 얼굴로 먼저 인사해 주셔서 아침마다 기분이 좋아졌어요.",
     "바쁜 와중에도 질문하면 끝까지 설명해 주셔서 감사했어요.",
@@ -79,9 +96,9 @@ const PARTS = ["가파트", "나파트", "다파트"];
   const titleOf = (key, winners, value = 0) => ({ ...T.TITLES.find((t) => t.key === key), winners, value });
   const titles = [
     titleOf("challenge", [P(3), P(5)], 3),
-    titleOf("gold", [P(7), P(8), P(12)]),
+    titleOf("gold", [7, 8, 12].concat(BIG ? NAMES.map((_, i) => i + 1).filter((k) => k > 24 && k % 3 === 0) : []).map(P)),
     titleOf("notes", [P(11)], 9),
-    titleOf("invisible", [4, 10, 13, 14, 15, 16, 17, 18, 19].map(P)),
+    titleOf("invisible", [4, 10, 13, 14, 15, 16, 17, 18, 19].concat(BIG ? NAMES.map((_, i) => i + 1).filter((k) => k > 24 && k % 2 === 1) : []).map(P)),
   ];
   const goldWinners = { 2: [5, 6, 7, 8, 9].map(P), 3: [11, 12, 13, 14, 15].map(P) };
   const partBoard = [
@@ -139,6 +156,7 @@ const PARTS = ["가파트", "나파트", "다파트"];
   const phoneShot = async (label) => {
     await phoneB.waitForTimeout(1500);
     await phoneB.screenshot({ path: path.join(SHOTS, `phone-results-${label}.png`), fullPage: true });
+    await noSide(phoneB, `결과 탭 ${label}`);
   };
 
   step("시작 전: 오늘의 식순 → 카드 쓰기 (휴대폰: 곧 시작해요 → 지금 차례 카드 쓰기)");
@@ -176,6 +194,7 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await turnPop(phoneA).getByText("지금 내 차례예요!").waitFor({ timeout: 8000 });
   assert.equal(await turnPop(phoneB).count(), 0, "아직 공개 전인 마니또에게는 뜨지 않는다");
   await phoneA.screenshot({ path: path.join(SHOTS, "phone-turn-ask.png") });
+  await noSide(phoneA, "phone-turn-ask.png");
   await turnPop(phoneA).getByRole("button", { name: "확인" }).click();
   await next();
   assert.equal(await pres.locator(".fx-layer .fx-burst i").count(), 36, "짝 공개: 색종이 폭죽");
@@ -187,6 +206,7 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await turnPop(phoneB).getByText(`${FIRST}님의 마니또로 공개됐어요`).waitFor();
   await phoneLine(`송년회 진행 중 : 지금 차례 2. 마니또 정체 공개 · 1/${N}쌍`);
   await phoneB.screenshot({ path: path.join(SHOTS, "phone-turn-shown.png") });
+  await noSide(phoneB, "phone-turn-shown.png");
   assert.equal(await turnPop(phoneA).count(), 0, "첫 주인공에게는 다시 뜨지 않는다");
   await turnPop(phoneB).getByRole("button", { name: "확인" }).click();
   await next(); await snap("pair-ask-1");
@@ -197,9 +217,11 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await phoneB.locator(".fx-layer .fx-burst").waitFor({ state: "attached", timeout: 8000 });
   await phoneB.waitForTimeout(450);
   await phoneB.screenshot({ path: path.join(SHOTS, "fx-phone-manito.png") });
+  await noSide(phoneB, "fx-phone-manito.png");
   await snap("pair-show-1");
   await phoneLine(`송년회 진행 중 : 지금 차례 2. 마니또 정체 공개 · 2/${N}쌍`);
   await phoneA.screenshot({ path: path.join(SHOTS, "phone-line.png") });
+  await noSide(phoneA, "phone-line.png");
   await phoneShot("1-pairs");
   await pres.getByRole("button", { name: /남은 짝 건너뛰/ }).click();
 
@@ -275,6 +297,7 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await prizeB.getByText(`한 명씩 뽑는 중 (2 / ${total6})`).waitFor({ timeout: 8000 });
   shot++; await admin.screenshot({ path: path.join(SHOTS, `${String(shot).padStart(2, "0")}-online-live.png`) });
   await phoneB.screenshot({ path: path.join(SHOTS, "phone-results-online-live.png"), fullPage: true });
+  await noSide(phoneB, "결과 탭 6등 뽑는 중");
   await H.finishOnline(pres, admin);
   await pres.getByText("휴대폰 결과 탭에서 내 이름을 확인하세요").waitFor({ timeout: 10000 });
   assert.equal(await opened(), total6, "모두 공개");
