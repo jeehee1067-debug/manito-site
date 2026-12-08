@@ -471,10 +471,11 @@ const step = (s) => console.log("▶", s);
   assert.equal(inp.reviews[0].receiverPid, pidOfName[R], "공감 1위 후기는 R의 후기");
   assert.equal(inp.reviews[0].likes, 2);
   const rIsBest = before.best.includes(pidOfName[R]);
+  // 2등 두 장면 → 3등 두 장면(2번째 → 1번째). 공감을 받은 후기는 R의 것 하나라, 3등 1번째 장면에 R(또는 수상자 없음)
   for (let k = 0; k < 4; k++) await next();
   await pres.getByText(/3등 베스트 후기상/).waitFor();
   if (rIsBest) await pres.getByText("수상자 없음 (공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)").waitFor();
-  else { await pres.getByText("가장 많은 공감을 받은 후기 ♥ 2").waitFor(); await pres.locator(".pres-title", { hasText: R }).waitFor(); }
+  else { await pres.getByText("공감을 많이 받은 후기 · 2명 중 1번째 ♥ 2").waitFor(); await pres.locator(".pres-title", { hasText: R }).waitFor(); }
   {
     const a = u[ANGEL];
     await H.tab(a, "결과");

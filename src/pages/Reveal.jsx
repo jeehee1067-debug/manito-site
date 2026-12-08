@@ -71,7 +71,7 @@ const prizeInput = (r) => ({
 function prizeOf(res, pid) {
   if (res.grand.includes(pid)) return PRIZES.grand;
   if (res.best.includes(pid)) return PRIZES.bestManito;
-  if (res.review?.receiverPid === pid) return PRIZES.bestReview;
+  if (res.reviews.some((x) => x.receiverPid === pid)) return PRIZES.bestReview;
   return PAPER_TIERS.find((t) => res[t.key].includes(pid)) || null;
 }
 // 종이로 뽑힌 이름을 넣을 수 없는 이유(없으면 null)
@@ -340,13 +340,18 @@ export default function Reveal() {
     const isReview = prize === PRIZES.bestReview;
     let people = []; // 발표된 사람
     let state = ""; // 아직 보일 것이 없을 때의 안내
-    let quote = null; // 3등 후기
+    let quotes = []; // 3등 후기(발표된 것)
     if (isReview && !hasReview) state = "공감을 받은 후기가 없어 수상자가 없어요";
     else if (!started) state = "시상 전";
     else if (isReview) {
-      if (!shown.has("bestReview")) state = "발표 전";
-      else if (view.review) { people = [view.review.receiverPid]; quote = view.review; }
-      else state = "수상자 없음(공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)";
+      // 한 명씩 발표한다(아래 순위부터). "겹친 자리 다시 채우기" 장면이 지나면 모두
+      const all = view.reviews;
+      quotes = shown.has("refill") ? all : all.filter((_, k) => shown.has(`bestReview${k}`));
+      people = quotes.map((x) => x.receiverPid);
+      const opened = shown.has("refill") || shown.has("bestReview0");
+      if (all.length === 0) state = opened ? "수상자 없음(공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)" : "발표 전";
+      else if (people.length < all.length) state = people.length ? "나머지는 발표 전" : "발표 전";
+      else if (opened && all.length < prize.count) state = `${prize.count - all.length}자리는 수상자 없음(공감을 받은 후기를 쓴 다른 사람이 없어요)`;
     } else if (isBest) {
       const all = view.best;
       people = shown.has("refill") ? all : all.filter((_, k) => shown.has(`best${k}`));
@@ -365,7 +370,7 @@ export default function Reveal() {
       if (!shown.has(`draw_${prize.key}`)) state = "발표 전";
       else { people = all; if (people.length < prize.count) state = people.length ? "뽑는 중" : "현장에서 뽑는 중"; }
     }
-    return { prize, isBest, isReview, people, state, quote };
+    return { prize, isBest, isReview, people, state, quotes };
   });
   // 내가 뽑힌 상(발표된 것만): 처음 보일 때 색종이
   const myWin = myPid ? prizeRows.find((row) => row.people.includes(myPid)) : null;
@@ -486,14 +491,14 @@ export default function Reveal() {
           <p className="small">
           한 사람은 하나만 받아요. 겹치면 큰 상을 받고, 빈 자리는 다시 채워요.
           {" "}{PRIZES.bestManito.label}는 응모권이 가장 많은 {PRIZES.bestManito.count}명이에요(동점이면 내 미션에 달린 후기가 받은 공감(♥), 그래도 같으면 사이트가 무작위로 가려요).
-          {" "}{PRIZES.bestReview.label}은 익명 피드에서 공감(♥)을 가장 많이 받은 후기예요(당사자 두 사람의 공감은 빼고, 동점이면 먼저 쓴 후기).
+          {" "}{PRIZES.bestReview.label}은 익명 피드에서 공감(♥)을 많이 받은 순서로 후기 {PRIZES.bestReview.count}편이에요(당사자 두 사람의 공감은 빼고, 동점이면 먼저 쓴 후기. 한 사람이 두 자리를 받지는 않아요).
           {" "}{[...PAPER_TIERS, PRIZES.grand].map(rankWord).join("·")}은 현장에서 응모권 수만큼 넣은 이름 종이로 뽑고, {rankWord(ONLINE_PRIZE)}은 사이트가 무작위로 뽑아요(응모권이 많을수록 잘 뽑혀요).
           </p>
         </details>
         {isAdmin && config.phase === PHASE.REVEAL && !final.t6 && <p className="small note">시상은 위 "발표 화면"에서 진행해요(숫자 정하기, 종이로 뽑힌 이름 입력, {rankWord(ONLINE_PRIZE)} 추첨).</p>}
         {started && <p className="small muted">사이트 추첨 숫자: {final.seed} (이 숫자와 응모권 수로 누구나 다시 계산해 볼 수 있어요)</p>}
         <ol className="draws">
-          {prizeRows.map(({ prize, isBest, people, state, quote }) => (
+          {prizeRows.map(({ prize, isBest, people, state, quotes }) => (
             <li key={prize.label} className={prize === PRIZES.grand ? "draw grand" : "draw"}>
               <div className="draw-head">
                 <strong>{prize.label}</strong>
@@ -509,7 +514,7 @@ export default function Reveal() {
                   ))}
                 </div>
               )}
-              {quote && <Dialogue speaker={`${nameOf(quote.receiverPid)}${quote.likes ? ` · ♥ 공감 ${quote.likes}` : ""}`}>{quote.review}</Dialogue>}
+              {quotes.map((q) => <Dialogue key={q.code || q.receiverPid} speaker={`${nameOf(q.receiverPid)}${q.likes ? ` · ♥ 공감 ${q.likes}` : ""}`}>{q.review}</Dialogue>)}
               {state && <p className="muted small">{state}</p>}
             </li>
           ))}
@@ -1104,17 +1109,18 @@ function Slide({ r, slide, nameOf, pairCount }) {
         </div>
       );
     case "bestReview": {
-      // 발표할 때의 모습(1등을 뽑기 전): 2등 수상자를 뺀 공감 1위 후기
+      // 발표할 때의 모습(1등을 뽑기 전): 2등 수상자를 뺀 공감 많은 순 후기. 한 명씩, 아래 순위부터(slide.rank 0 = 공감이 가장 많은 후기)
       const before = resolvePrizes({ ...prizeInput(r), withGrand: false });
-      const rv = before.review;
+      const rv = before.reviews[slide.rank];
+      const many = PRIZES.bestReview.count > 1;
       return (
         <div className="pres-center">
           <p className="pres-kicker">{PRIZES.bestReview.label} · {PRIZES.bestReview.prize}</p>
           {before.seed == null ? <p className="pres-sub">아직 시상 전이에요. "시상·추첨" 장면에서 숫자를 먼저 정해 주세요.</p>
-            : !rv ? <p className="pres-sub">수상자 없음 (공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)</p>
+            : !rv ? <p className="pres-sub">{before.reviews.length > 0 ? "이 자리는 수상자 없음 (공감을 받은 후기를 쓴 다른 사람이 없어요)" : "수상자 없음 (공감을 받은 후기를 쓴 사람이 모두 더 큰 상을 받았어요)"}</p>
               : (
                 <>
-                  <p className="pres-sub">가장 많은 공감을 받은 후기{rv.likes ? ` ♥ ${rv.likes}` : ""}</p>
+                  <p className="pres-sub">{many ? `공감을 많이 받은 후기 · ${PRIZES.bestReview.count}명 중 ${slide.rank + 1}번째` : "가장 많은 공감을 받은 후기"}{rv.likes ? ` ♥ ${rv.likes}` : ""}</p>
                   <FxLayer><Flash at={1.3} y={62} /><Burst at={1.35} y={58} n={48} /><Rain at={1.6} n={30} /></FxLayer>
                   <blockquote className="pres-quote">{rv.review}</blockquote>
                   <h1 className="pres-title fx-name" style={{ "--at": "1.4s" }}>{nameOf(rv.receiverPid)}</h1>
@@ -1326,8 +1332,9 @@ function RefillSlide({ r, nameOf }) {
   const up = (pid) => { const p = prizeOf(res, pid); return p ? `${nameOf(pid)}님은 ${rankWord(p)}으로` : `${nameOf(pid)}님`; };
   const bestOut = moved(before.best, res.best), bestIn = moved(res.best, before.best);
   if (bestOut.length) lines.push({ key: "best", text: `${PRIZES.bestManito.label}: ${bestOut.map(up).join(", ")} → 다음 순위 ${bestIn.length ? `${bestIn.map(nameOf).join(", ")}님이 받아요` : "없음"}` });
-  const rvBefore = before.review?.receiverPid, rvNow = res.review?.receiverPid;
-  if (rvBefore && rvBefore !== rvNow) lines.push({ key: "review", text: `${PRIZES.bestReview.label}: ${up(rvBefore)} → ${rvNow ? `다음으로 공감이 많은 후기의 ${nameOf(rvNow)}님이 받아요` : "다음 후기가 없어 수상자 없음"}` });
+  const rvPids = (x) => x.reviews.map((v) => v.receiverPid);
+  const rvOut = moved(rvPids(before), rvPids(res)), rvIn = moved(rvPids(res), rvPids(before));
+  if (rvOut.length) lines.push({ key: "review", text: `${PRIZES.bestReview.label}: ${rvOut.map(up).join(", ")} → ${rvIn.length ? `다음으로 공감이 많은 후기의 ${rvIn.map(nameOf).join(", ")}님이 받아요` : "다음 후기가 없어 수상자 없음"}` });
   const slots = PAPER_TIERS.map((t) => ({ prize: t, out: moved(before[t.key], res[t.key]), added: moved(res[t.key], before[t.key]), open: res.open[t.key] }));
   const anyPaper = slots.some((x) => x.out.length || x.open > 0);
   const nothing = lines.length === 0 && !anyPaper;

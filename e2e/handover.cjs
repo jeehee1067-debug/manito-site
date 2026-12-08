@@ -314,10 +314,24 @@ const runFail = (...args) => { try { run(...args); return null; } catch (e) { re
   {
     const t = (await H.readDoc("results/public")).ticketDetail;
     assert.equal(t[xPid].mission, 2, `${X}: 1주차(${Y} 인증) + 2주차(${Z} 인증)`);
-    assert.equal(t[yPid].total, 0, `${Y}: 중도 이탈 표시 중 0장`);
+    // 짝을 이어 붙여 빠진 사람은 빠지기 전까지 한 것의 응모권을 받는다(중도 이탈 표시는 그대로) — 사용자가 정함, 12/8
+    assert.ok(t[yPid].mission + t[yPid].entries >= 1, `${Y}: 빠지기 전 주차의 미션·인증`);
+    assert.equal(t[yPid].total, t[yPid].mission + t[yPid].card + t[yPid].cost + t[yPid].entries + t[yPid].comp + t[yPid].partBonus, `${Y}: 빠지기 전까지의 응모권 인정(은신·정답 지목 없음)`);
+    assert.equal((await H.readDoc(`roster/${yPid}`)).dropout, true, "중도 이탈 표시는 그대로");
+    {
+      // 파트 대항전 완수율에는 넣지 않는다: Y의 파트 인원에 Y가 없다
+      const res = await H.readDoc("results/public");
+      const roster = await Promise.all([xPid, yPid, zPid].map((pid) => H.readDoc(`roster/${pid}`)));
+      const yPart = roster[1].part;
+      const row = (res.partBoard || []).find((x) => x.part === yPart);
+      const all = Object.keys(res.tickets || {});
+      const parts = await Promise.all(all.map(async (pid) => (await H.readDoc(`roster/${pid}`)).part));
+      const mates = parts.filter((p) => p === yPart).length;
+      assert.equal(row ? row.members : 0, mates - 1, `${yPart} 파트 인원에서 ${Y}는 뺀다`);
+    }
     assert.equal(t[zPid].guess, 1, `${Z}: 정답 지목(${X})`);
     assert.ok(t[zPid].entries >= 2, `${Z}: ${Y}의 1주차 + ${X}의 2주차 인증`);
-    console.log(`  ${X} 미션 ${t[xPid].mission}, ${Z} 인증 입력 ${t[zPid].entries}·정답 ${t[zPid].guess}, ${Y} 0장`);
+    console.log(`  ${X} 미션 ${t[xPid].mission}, ${Z} 인증 입력 ${t[zPid].entries}·정답 ${t[zPid].guess}, ${Y} ${t[yPid].total}장(빠지기 전까지 인정, 파트 완수율에는 없음)`);
   }
 
   await b.close();

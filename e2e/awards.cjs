@@ -1,5 +1,5 @@
 // 현장 시상(사람이 상보다 많은 경우): 24명 명단을 만들고, 집계 결과(응모권·공감 순위)는 에뮬레이터에 직접 넣은 뒤 발표 화면으로 시상을 진행한다.
-//  - 숫자를 정하면 2등(응모권 최다 3명)과 3등(2등 수상자를 뺀 공감 1위 후기)이 정해진다
+//  - 숫자를 정하면 2등(응모권 최다 2명)과 3등(2등 수상자를 뺀 공감 많은 순 후기 2명)이 정해진다
 //  - 4·5등: 종이로 뽑힌 이름을 입력한다. 이미 상을 받은 사람·응모권 0장인 사람은 들어가지 않는다(다시 뽑기)
 //  - 1등: 2등 수상자가 뽑혀도 1등이다 → 2등은 다음 순위가 받고, 그 사람이 4등이었으면 4등 자리를 다시 뽑는다
 //  - 6등: 사이트가 뽑는다(1~5등 제외). 참여자 휴대폰에 내 결과가 보이고, 누구나 검증할 수 있다. 뽑은 뒤에는 고칠 수 없다
@@ -127,12 +127,15 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   await pres.getByRole("button", { name: "숫자 2026로 확정" }).click();
   await pres.getByText("추첨 숫자 2026 · 다음 장면부터 시상합니다").waitFor();
 
-  step("2등(응모권 최다 3명, 한 명씩) → 3등(공감 1위 사람02는 2등 수상자라 다음 순위 사람10)");
-  for (const k of [3, 2, 1]) { await next(); await pres.getByText("2등 베스트 마니또 · 각 10만원").waitFor(); await title(nm(k)).waitFor(); }
-  await next(); await pres.getByText(/3등 베스트 후기상/).waitFor();
-  await pres.getByText("가장 많은 공감을 받은 후기 ♥ 5").waitFor();
+  step("2등(응모권 최다 2명, 한 명씩) → 3등(2명, 한 명씩. 공감 1위 사람02는 2등 수상자라 다음 순위 사람10·사람11)");
+  for (const k of [2, 1]) { await next(); await pres.getByText("2등 베스트 마니또 · 10만원권").waitFor(); await title(nm(k)).waitFor(); }
+  await next(); await pres.getByText("3등 베스트 후기상 · 5만원권").waitFor();
+  await pres.getByText("공감을 많이 받은 후기 · 2명 중 2번째 ♥ 3").waitFor();
+  await title(nm(11)).waitFor();
+  await next(); await pres.getByText("3등 베스트 후기상 · 5만원권").waitFor();
+  await pres.getByText("공감을 많이 받은 후기 · 2명 중 1번째 ♥ 5").waitFor();
   await title(nm(10)).waitFor();
-  console.log(`  2등: ${nm(1)}·${nm(2)}·${nm(3)} / 3등: ${nm(10)}(♥ 5. 공감 1위 ${nm(2)}는 2등이라 제외)`);
+  console.log(`  2등: ${nm(1)}·${nm(2)} / 3등: ${nm(10)}(♥ 5)·${nm(11)}(♥ 3). 공감 1위 ${nm(2)}는 2등이라 제외`);
 
   // 종이로 뽑힌 이름 입력
   const type = async (name) => { await pres.locator(".name-input").first().fill(name); };
@@ -140,27 +143,28 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   const enter = async (name) => { await pick(name); await pres.locator(".pres-person b", { hasText: name }).first().waitFor(); };
   const shown = async () => (await pres.locator(".pres-person b").allInnerTexts()).map((t) => t.trim()).sort();
 
-  step("4등(종이 4명): 이미 상을 받은 사람·응모권 0장은 들어가지 않고, 다 뽑으면 입력 칸이 사라진다");
+  step("4등(종이 3명): 이미 상을 받은 사람·응모권 0장은 들어가지 않고, 다 뽑으면 입력 칸이 사라진다");
   await next(); await title("4등 응모권 추첨").waitFor();
-  assert.ok(await nextBtn.isDisabled(), "4명을 다 입력하기 전에는 넘어가지 않는다");
-  await pres.getByText("4등 4자리를 더 입력해야 넘어가요").waitFor();
+  assert.ok(await nextBtn.isDisabled(), "3명을 다 입력하기 전에는 넘어가지 않는다");
+  await pres.getByText("4등 3자리를 더 입력해야 넘어가요").waitFor();
   await pick(nm(1)); await pres.getByText("이미 2등 수상자예요. 한 사람은 하나만 받으니 종이를 다시 뽑아 주세요.").waitFor();
   await pick(nm(10)); await pres.getByText("이미 3등 수상자예요.").waitFor();
+  await pick(nm(11)); await pres.getByText("이미 3등 수상자예요.").waitFor(); // 3등 두 번째 수상자도
   await type(nm(24)); assert.equal(await pres.locator(".name-hits button").count(), 0, "응모권 0장인 사람은 후보에 없다");
-  for (const k of [4, 12, 13, 14]) await enter(nm(k));
-  assert.deepEqual(await shown(), [4, 12, 13, 14].map(nm));
+  for (const k of [3, 12, 13]) await enter(nm(k));
+  assert.deepEqual(await shown(), [3, 12, 13].map(nm));
   assert.equal(await pres.locator(".name-input").count(), 0);
   assert.ok(await nextBtn.isEnabled());
   // 입력한 이름은 참여자 휴대폰에도 바로 보인다
   await H.tab(phone, "결과");
   const pp = H.panel(phone, "추첨·시상");
-  await pp.locator("li.draw", { hasText: "4등 응모권 추첨" }).locator(".winner", { hasText: nm(14) }).waitFor();
+  await pp.locator("li.draw", { hasText: "4등 응모권 추첨" }).locator(".winner", { hasText: nm(13) }).waitFor();
   assert.equal(await pp.locator("li.draw", { hasText: "5등 응모권 추첨" }).locator(".winner").count(), 0);
 
-  step("5등(종이 7명): 4등 수상자가 또 뽑히면 다시 뽑는다");
+  step("5등(종이 6명): 4등 수상자가 또 뽑히면 다시 뽑는다");
   await next(); await title("5등 응모권 추첨").waitFor();
   await pick(nm(12)); await pres.getByText("이미 4등 수상자예요.").waitFor();
-  for (const k of [15, 16, 17, 18, 19, 20, 21]) await enter(nm(k));
+  for (const k of [15, 16, 17, 18, 19, 20]) await enter(nm(k));
   assert.equal(await pres.locator(".name-input").count(), 0);
 
   step("1등(종이): 2등 수상자 사람01이 뽑혀도 1등 → 1등만 받는다");
@@ -169,10 +173,10 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   await enter(nm(1));
   await pres.getByText(`${nm(1)}님은 2등 수상자였어요 → 1등만 받고, 2등 한 자리는 다음 장면에서 다시 채워요`).waitFor();
 
-  step("겹친 자리 다시 채우기: 2등은 다음 순위 사람04(4등이었음)가 받고, 비게 된 4등 한 자리를 다시 뽑는다");
+  step("겹친 자리 다시 채우기: 2등은 다음 순위 사람03(4등이었음)이 받고, 비게 된 4등 한 자리를 다시 뽑는다");
   await next(); await pres.getByText("겹친 자리 다시 채우기").waitFor();
-  await pres.getByText(`2등 베스트 마니또: ${nm(1)}님은 1등으로 → 다음 순위 ${nm(4)}님이 받아요`).waitFor();
-  await pres.getByText(new RegExp(`4등 응모권 추첨: ${nm(4)}님은 2등으로 → .*종이를 1장 더 뽑아 주세요`)).waitFor();
+  await pres.getByText(`2등 베스트 마니또: ${nm(1)}님은 1등으로 → 다음 순위 ${nm(3)}님이 받아요`).waitFor();
+  await pres.getByText(new RegExp(`4등 응모권 추첨: ${nm(3)}님은 2등으로 → .*종이를 1장 더 뽑아 주세요`)).waitFor();
   assert.ok(await nextBtn.isDisabled(), "빈 자리를 다시 뽑기 전에는 넘어가지 않는다");
   await pick(nm(13)); await pres.getByText("이미 입력한 이름이에요.").waitFor(); // 이미 4등인 사람의 종이가 또 나오면 다시 뽑는다
   await pick(nm(22));
@@ -181,19 +185,19 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   assert.ok(await nextBtn.isEnabled());
   const S = await import("../src/lib/scoring.js");
   const res = S.resolvePrizes(await H.prizeInput());
-  const got = { 1: res.grand, 2: res.best, 3: [res.review.receiverPid], 4: res.t4, 5: res.t5 };
+  const got = { 1: res.grand, 2: res.best, 3: res.reviews.map((x) => x.receiverPid), 4: res.t4, 5: res.t5 };
   assert.deepEqual(Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v.map((pid) => nameOf[pid]).sort()])),
-    { 1: [nm(1)], 2: [2, 3, 4].map(nm), 3: [nm(10)], 4: [12, 13, 14, 22].map(nm), 5: [15, 16, 17, 18, 19, 20, 21].map(nm) });
-  console.log(`  1등 ${nm(1)} / 2등 ${[2, 3, 4].map(nm).join("·")} / 3등 ${nm(10)} / 4등 ${[12, 13, 14, 22].map(nm).join("·")} / 5등 ${nm(15)}~${nm(21)}`);
+    { 1: [nm(1)], 2: [2, 3].map(nm), 3: [10, 11].map(nm), 4: [12, 13, 22].map(nm), 5: [15, 16, 17, 18, 19, 20].map(nm) });
+  console.log(`  1등 ${nm(1)} / 2등 ${[2, 3].map(nm).join("·")} / 3등 ${[10, 11].map(nm).join("·")} / 4등 ${[12, 13, 22].map(nm).join("·")} / 5등 ${nm(15)}~${nm(20)}`);
 
-  step("6등(사이트 추첨): 1~5등 16명을 뺀 응모권 있는 7명 중에서(상이 20자리라 7명 모두)");
+  step("6등(사이트 추첨): 1~5등 14명을 뺀 응모권 있는 9명 중에서(상이 15자리라 9명 모두)");
   await next(); await title("6등 응모권 추첨").waitFor();
   await pres.getByRole("button", { name: "6등 추첨하기" }).click();
   await pres.getByText("뽑은 뒤에는 1~6등을 모두 바꿀 수 없어요").waitFor();
   await pres.getByRole("button", { name: "6등 추첨 확정" }).click();
   await H.finishOnline(pres, admin);
   await pres.getByText("명이 뽑혔어요!").waitFor({ timeout: 10000 });
-  const want6 = [5, 6, 7, 8, 9, 11, 23].map(nm);
+  const want6 = [4, 5, 6, 7, 8, 9, 14, 21, 23].map(nm);
   assert.deepEqual(await shown(), want6);
   const draws = (await H.prizeInput()).draws;
   assert.deepEqual(draws.t6.winners.map((pid) => nameOf[pid]).sort(), want6);
@@ -205,10 +209,11 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
   await pp.getByText(`축하해요! ${nm(5)}님은 6등 응모권 추첨에 뽑혔어요.`).waitFor();
   const row = (label) => pp.locator("li.draw", { hasText: label });
   const rowNames = async (label) => (await row(label).locator(".winner > span:nth-of-type(1)").allInnerTexts()).map((t) => t.trim()).sort();
-  assert.deepEqual(await rowNames("2등 베스트 마니또"), [2, 3, 4].map(nm));
-  assert.deepEqual(await rowNames("4등 응모권 추첨"), [12, 13, 14, 22].map(nm));
+  assert.deepEqual(await rowNames("2등 베스트 마니또"), [2, 3].map(nm));
+  assert.deepEqual(await rowNames("3등 베스트 후기상"), [10, 11].map(nm));
+  assert.deepEqual(await rowNames("4등 응모권 추첨"), [12, 13, 22].map(nm));
   assert.deepEqual(await rowNames("1등 대추첨"), [nm(1)]);
-  assert.equal(await pp.locator(".winner").count(), 1 + 3 + 1 + 4 + 7 + 7, "한 사람이 한 번씩만 나온다");
+  assert.equal(await pp.locator(".winner").count(), 1 + 2 + 2 + 3 + 6 + 9, "한 사람이 한 번씩만 나온다");
   await pp.getByRole("button", { name: "6등 추첨 검증" }).click();
   await pp.getByText("6등 응모권 추첨: 추첨 숫자와 응모권 수로 다시 계산한 결과와 같아요").waitFor();
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "휴대폰 폭에서 가로 스크롤 없음");
@@ -253,11 +258,12 @@ const list = (name) => fetch(`${FS}/${name}?pageSize=100`, { headers: owner }).t
     // 칸: 이름·파트·내 대상·내 마니또·최종 지목·응모권·상·칭호·비고
     assert.equal(await cell(1, 5), "16장");
     assert.match(await cell(1, 6), /^1등 · /, "사람01은 1등만 받는다");
-    assert.match(await cell(4, 6), /^2등 · /, "사람04는 2등으로 올라갔다");
+    assert.match(await cell(3, 6), /^2등 · /, "사람03은 2등으로 올라갔다");
+    assert.match(await cell(11, 6), /^3등 · /, "3등은 두 명");
     assert.equal(await cell(24, 6), "", "응모권 0장은 상이 없다");
     await sheet.getByRole("button", { name: "큰 상부터" }).click();
     assert.equal((await sheet.locator("tbody tr").first().locator("td").first().innerText()).trim(), nm(1), "큰 상부터: 1등이 맨 위");
-    assert.equal((await sheet.locator("tfoot td").nth(4).innerText()).trim(), `${1 + 3 + 1 + 4 + 7 + 7}명`, "상을 받은 사람 수");
+    assert.equal((await sheet.locator("tfoot td").nth(4).innerText()).trim(), `${1 + 2 + 2 + 3 + 6 + 9}명`, "상을 받은 사람 수");
     await admin.screenshot({ path: `${SHOTS}/result-sheet.png`, fullPage: true });
     const [dl] = await Promise.all([admin.waitForEvent("download"), sheet.getByRole("button", { name: "엑셀로 받기 (CSV)" }).click()]);
     assert.match(dl.suggestedFilename(), /^manito-results-\d{8}-\d{4}\.csv$/);

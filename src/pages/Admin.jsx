@@ -7,7 +7,7 @@ import { forgetFeed } from "../lib/feedCache.js";
 import { patchFeedDigest } from "../lib/feedDigest.js";
 import { useApp } from "../App.jsx";
 import { HowTag, Panel } from "../ui.jsx";
-import { PHASE, PHASES, CARD_HOW, CLUE_COUNT, LEVEL_LABEL, MAIL_DOMAIN, PART_HINT_IDX, PRAISE_SLOT, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, RULES_VERSION } from "../lib/constants.js";
+import { PHASE, PHASES, CARD_HOW, CLUE_COUNT, LEVEL_LABEL, MAIL_DOMAIN, PART_HINT_IDX, PRAISE_SLOT, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, RULES_VERSION, GUESS_DUE, guessDuePassed } from "../lib/constants.js";
 import { SLOT_STATUS_LABEL, assignmentHealth, cardPicks, clueAnswers, codeProblems, cluesDoneSet, midGuessStats, pairRows, receiverCodesOf, sameCodes, unresolvedSlots } from "../lib/pairs.js";
 import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAssignments } from "../lib/assign.js";
 import { computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
@@ -289,9 +289,13 @@ function AdminFull() {
     }
     // 미션 시작 전: 가입 안 한 사람이 있으면 그 사람의 마니또는 인증을 받을 수 없어 미션 응모권이 0장이 된다.
     const unjoined = phase === PHASE.SETUP && fullRoster ? fullRoster.filter((r) => !r.uid) : [];
-    const warn = unjoined.length
-      ? `\n\n⚠ 아직 가입 안 한 사람 ${unjoined.length}명: ${unjoined.map((r) => r.name).join(", ")}\n이 사람들도 이미 배정돼 있고, 미션이 시작된 뒤에도 가입해 바로 참여할 수 있어요. 가입하기 전까지는 받는 미션을 인증할 수 없고 자기 미션도 못 해요(끝까지 가입하지 않으면 불참으로 처리: 응모권 0장, 그 사람의 마니또가 완료를 알린 미션은 인정). 아예 참여하지 않을 사람이면 명단에서 지우고 다시 배정한 뒤 시작하세요.`
+    // 최종 지목은 안내한 시각(12/8 밤 12시)까지는 받아야 한다: 그 전에 마감하려 하면 한 번 더 알린다(이 기기 시계 기준)
+    const early = phase === PHASE.GUESSING && !guessDuePassed()
+      ? `\n\n⚠ 최종 지목은 ${GUESS_DUE.label}까지 받는다고 안내했어요. 아직 그 전이에요. 지금 마감하면 아직 지목하지 않은 사람은 지목할 수 없고, 받은 미션 인증·카드 확인도 바로 닫혀요.`
       : "";
+    const warn = early + (unjoined.length
+      ? `\n\n⚠ 아직 가입 안 한 사람 ${unjoined.length}명: ${unjoined.map((r) => r.name).join(", ")}\n이 사람들도 이미 배정돼 있고, 미션이 시작된 뒤에도 가입해 바로 참여할 수 있어요. 가입하기 전까지는 받는 미션을 인증할 수 없고 자기 미션도 못 해요(끝까지 가입하지 않으면 불참으로 처리: 응모권 0장, 그 사람의 마니또가 완료를 알린 미션은 인정). 아예 참여하지 않을 사람이면 명단에서 지우고 다시 배정한 뒤 시작하세요.`
+      : "");
     if (!window.confirm(`${PHASES[phase]} → ${PHASES[phase + 1]}\n\n${NEXT_PHASE_NOTE[phase]}${warn}\n\n되돌릴 수 없어요. 진행할까요?`)) return;
     if (phase === PHASE.SETUP && fullRoster) await publishRoster(fullRoster);
     // 미션을 마감할 때 파트 순위를 마지막으로 한 번 더 발표한다(마감 뒤에는 숫자가 더 바뀌지 않는다). 실패해도 단계는 넘긴다.
@@ -341,6 +345,7 @@ function AdminFull() {
       {phase < PHASE.REVEAL && (
         <Panel title="다음 단계로 넘기기">
           <p className="small">지금 <b>{PHASES[phase]}</b> → 다음 <b>{PHASES[phase + 1]}</b>. 넘기면 되돌릴 수 없어요. 누르면 무엇이 바뀌는지 확인창이 한 번 더 나와요.</p>
+          {phase === PHASE.GUESSING && <p className="small note">최종 지목은 <b>{GUESS_DUE.label}</b> 마감으로 참여자에게 안내했어요(규칙 탭·추리 보드·내 미션). <b>그 시각이 지나도 저절로 닫히지 않고 계속 받아요</b>(참여자 화면에는 "마감 시각이 지났어요. 곧 닫히니 지금 지목해 주세요"가 보여요). 아침에 지목 안 한 사람이 있으면 연장한다고 알리고(운영 화면 "공지"에 적으면 모두의 맨 위에 보여요), 다 받은 뒤에 눌러 주세요. 지목 안 한 사람은 "짝 현황"에서 볼 수 있어요.</p>}
           <button className="pk-btn red" onClick={advance}>다음 단계로: {PHASES[phase + 1]}</button>
           {stepMsg && <p className="error" role="alert">{stepMsg}</p>}
         </Panel>
@@ -1337,6 +1342,11 @@ function Moderation() {
         <p className="small">
           휴직·이동 등으로 더 참여할 수 없게 된 사람을 표시하세요(줄이 그어진 사람). 본인은 추첨에서 빠지고,
           그 사람의 마니또와 그 사람이 맡은 사람은 손해 보지 않게 집계돼요. 가입하지 않은 사람은 표시하지 않아도 같은 방식으로 처리돼요.
+        </p>
+        <p className="small note">
+          <b>"빠지는 사람 짝 이어 붙이기"로 빠진 사람은 표시를 그대로 두세요.</b> 그 사람은 빠지기 전까지 한 것의 응모권(내 미션·인증)과 우승 파트 응모권을 받고 추첨에도 들어가요.
+          파트 대항전 완수율에는 넣지 않아요(분모·분자 모두). 표시를 풀면 3주치가 분모에 들어가 그 파트만 불리해지고 다른 사람들의 응모권도 달라져요.
+          그 사람을 0장으로 하려면 명단의 "수상 제외"를 쓰세요.
         </p>
         <div className="name-chips">
           {[...roster].sort((a, b) => a.name.localeCompare(b.name, "ko")).map((r) => (
@@ -2771,7 +2781,8 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
       .flatMap(([code, r]) => [r.receiverPid, giverOfCode[code]].filter(Boolean).map((pid) => `${r.feedId}_${pid}`));
     const ownLikes = new Set((await Promise.all(ownIds.map(async (id) => ((await getDoc(doc(db, "feedLikes", id))).exists() ? id : null)))).filter(Boolean));
     const likeRows = reviewLikes({ redemptions, feed, giverOfCode, ownLikes });
-    reviewRank = rankReviews(likeRows, new Set(people.filter((p) => p.disqualified || !p.joined || p.dropout).map((p) => p.pid)));
+    // 수상 대상이 아닌 사람(응모권 0장: 가입 안 함·수상 제외·중도 이탈)의 후기는 뺀다. 짝을 이어 붙여 빠진 사람은 응모권이 인정돼 수상 대상이다
+    reviewRank = rankReviews(likeRows, new Set(people.filter((p) => p.disqualified || !p.joined || (p.dropout && !(tickets[p.pid]?.total > 0))).map((p) => p.pid)));
     tieBreak = missionLikes(likeRows);
   }
   const volunteerQueue = angelQueue(angelVolunteers, people); // 수호천사 지원 중인 사람(지원 순서)
@@ -2813,6 +2824,13 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     .map((w) => [String(w), goldRecord[String(w)].winners || []]));
   const extras = { guesses: finalGuess, noticed, story, stats, bestReview: reviewRank[0] || null, reviewRank, tieBreak, angels: angelList, titles, goldWinners };
   return { assignments, deliveries, people, tickets, extras };
+}
+
+// 3등 후보: 공감 많은 순 후기에서 사람마다 가장 위의 한 편만(한 사람이 두 자리를 받지 않는다). 받는 인원 + 2명까지 보인다
+function reviewCandidates(result) {
+  const seen = new Set();
+  const list = result?.reviewRank || (result?.bestReview ? [result.bestReview] : []);
+  return list.filter((x) => !seen.has(x.receiverPid) && seen.add(x.receiverPid)).slice(0, PRIZES.bestReview.count + 2);
 }
 
 function Scoring() {
@@ -2888,7 +2906,7 @@ function Scoring() {
       <Unresolved all />
       <Panel title="집계">
         <p className="small">
-          응모권, 파트 대항전 순위, {PRIZES.bestReview.label}(공감을 가장 많이 받은 후기), 올해의 칭찬 한 줄 모음을 계산해요. 위 "집계 전 확인"과 수상 제외·중도 이탈 표시를 먼저 끝내고 누르세요.
+          응모권, 파트 대항전 순위, {PRIZES.bestReview.label}(공감을 많이 받은 후기 {PRIZES.bestReview.count}편), 올해의 칭찬 한 줄 모음을 계산해요. 위 "집계 전 확인"과 수상 제외·중도 이탈 표시를 먼저 끝내고 누르세요.
           다시 누르면 다시 계산돼요. 집계해야 공개 단계로 넘어갈 수 있고, 공개 단계로 넘어간 뒤에는 다시 집계할 수 없어요.
           {" "}시상은 공개 단계의 발표 화면에서 해요: "시상 시작"을 누르면(사이트가 추첨 숫자를 고름) {PRIZES.bestManito.label}(응모권 최다 {PRIZES.bestManito.count}명)와 {PRIZES.bestReview.label}이 정해지고,
           4·5등과 1등은 현장에서 종이로 뽑아 이름을 입력하고, 6등은 사이트가 뽑아요. 한 사람은 하나만 받아요(겹치면 큰 상).
@@ -2918,9 +2936,9 @@ function Scoring() {
               .sort((x, y) => y[1] - x[1] || (result.tieBreak?.[y[0]] || 0) - (result.tieBreak?.[x[0]] || 0) || nameOf(x[0]).localeCompare(nameOf(y[0]), "ko")).slice(0, PRIZES.bestManito.count + 3)
               .map(([pid, n]) => `${nameOf(pid)} ${n}장${result.tieBreak?.[pid] ? `(♥ ${result.tieBreak[pid]})` : ""}`).join(", ") || "-"}
               {" "}— 동점이면 내 미션 후기가 받은 공감(♥)이 많은 사람, 그래도 같으면 사이트가 무작위로 정해요</li>
-            <li>{PRIZES.bestReview.label}: {result.bestReview
-              ? `${nameOf(result.bestReview.receiverPid)} (♥ ${result.bestReview.likes ?? "-"}, 당사자 공감 제외) "${String(result.bestReview.review).slice(0, 40)}…"`
-              : "공감을 받은 후기가 없어 수상자가 없어요"}{result.bestReview ? " — 이 사람이 1·2등을 받으면 다음으로 공감이 많은 후기가 받아요" : ""}</li>
+            <li>{PRIZES.bestReview.label}({PRIZES.bestReview.count}명) 후보, 공감 많은 순: {reviewCandidates(result).length
+              ? `${reviewCandidates(result).map((x) => `${nameOf(x.receiverPid)} (♥ ${x.likes ?? "-"}, 당사자 공감 제외) "${String(x.review).slice(0, 40)}…"`).join(", ")} — 위에서부터 ${PRIZES.bestReview.count}명이 받아요. 1·2등을 받는 사람은 빠지고 다음 후기가 받아요`
+              : "공감을 받은 후기가 없어 수상자가 없어요"}</li>
             <li>송년회 칭호: {(result.titles || []).map((t) => `${t.emoji} ${t.label} ${(t.winners || []).length
               ? `${t.winners.map(nameOf).join(", ")}${t.value && t.unit ? `(${t.value}${t.unit})` : ""}` : "없음"}`).join(" · ") || "다시 집계하면 계산돼요"}</li>
             <li>황금 카드 커피 쿠폰: {GOLD_DRAW.weeks.map((w) => `${w}주차 ${result.goldWinners?.[String(w)]

@@ -2,7 +2,7 @@ import { useApp } from "../App.jsx";
 import { Giver, Panel, Target } from "../ui.jsx";
 import { GOLD_DRAW, PRIZES, PRIZES_ANNOUNCED, TICKET_RULES as R } from "../config/prizes.js";
 import { DEAL_COUNT } from "../lib/cards.js";
-import { PHASE, CARD_HOW, DROP_TIP, EXTRA_NOTES_MAX, MISSION_CARDS, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, SCHEDULE, SPEND_GUIDE_WON, clueScheduleText, daysBetween, shortDate, todayYmd, weekDeadline, TO_MANITO_MAX } from "../lib/constants.js";
+import { PHASE, CARD_HOW, DROP_TIP, EXTRA_NOTES_MAX, MISSION_CARDS, PROFILE_QUESTIONS, REVIEW_EDITS_MAX, REVIEW_MIN, SCHEDULE, SPEND_GUIDE_WON, GUESS_DUE, clueScheduleText, daysBetween, shortDate, todayYmd, weekDeadline, TO_MANITO_MAX } from "../lib/constants.js";
 
 // 낱말 정의(규칙 탭 맨 위. 사용자가 정함: "내가 누군가의 마니또이고 대상도 마니또라는 개념이 헷갈리는 분이 있다").
 // 마니또 = 챙겨 주는 쪽, 대상 = 받는 쪽. 한 사람이 두 역할을 다 한다는 것과 어느 탭이 어느 역할인지를 적는다.
@@ -76,7 +76,7 @@ function Timeline() {
 // 참여자에게 보여 주는 규칙(사용자가 정함, 11/23: "가장 쉽고 명확하게 정리"). 숫자는 prizes.js·constants.js에서 가져오므로 그쪽을 바꾸면 여기도 같이 바뀐다.
 // 문장으로 적은 규칙(보상·불참 처리·동점 기준)은 src/lib/scoring.js의 계산과 같아야 한다. 패널 순서: 낱말 → 일정 → 매주 할 일 → 카드 → 새 카드·황금 카드
 // → 응모권 → 상품 → 단서 → 파트 → 재미 → 지켜 주세요 → 누가 무엇을 보나.
-// 2~6등의 금액·인원은 적지 않는다(PRIZES_ANNOUNCED. 사용자가 정함). E2E(flow.cjs "규칙 탭")가 패널 제목과 몇몇 문장을 확인한다.
+// 1~6등의 금액·인원은 모두 공개했다(PRIZES_ANNOUNCED. 사용자가 정함, 12/8). E2E(flow.cjs "규칙 탭")가 패널 제목과 몇몇 문장을 확인한다.
 export default function Rules() {
   const { roster, config, openAnnounce } = useApp();
   // 운영진 안내(단서 바로잡기·마니또에게 한마디) 다시 보기: 미션 진행·최종 지목 단계에만(그 안내가 저절로 뜨는 기간)
@@ -92,8 +92,8 @@ export default function Rules() {
   const prizeText = (p) => (announced(p) ? `${p.count}명, ${p.prize}` : "추후 공지");
   const HOW = {
     paper: "송년회 현장 종이 추첨",
-    rank: "응모권이 가장 많은 사람",
-    review: "공감(♥)을 가장 많이 받은 후기",
+    rank: "응모권이 가장 많은 순",
+    review: "공감(♥)을 많이 받은 후기 순",
     online: "현장에서 사이트가 추첨",
   };
   const paperRanks = PRIZES.tiers.filter((t) => t.how === "paper").map(rank);
@@ -184,7 +184,7 @@ export default function Rules() {
           <li>대상이 며칠째 인증하지 않으면 운영진에게 알려 주세요. 확인되면 미션 {R.perRedeemedMission}장은 인정돼요(카드 추가분은 대상이 직접 인증한 미션에만 붙어요). 대상이 불참(가입 안 함·중도 이탈)이면 완료를 알린 미션은 인정돼요.</li>
           <li>3주차 칭찬 한 줄은 사이트로 전달되니, 대상이 인증하지 않아도 미션으로 인정돼요.</li>
         </ul>
-        <p className="small">가입하지 않은 사람, 중도 이탈, 수상 제외는 응모권 0장이에요.</p>
+        <p className="small">가입하지 않은 사람, 중도 이탈, 수상 제외는 응모권 0장이에요. 다만 사정이 있어 운영진이 짝을 이어 붙여 준 중도 이탈은, 빠지기 전까지 받은 응모권과 우승 파트 응모권을 인정해요(파트 완수율 계산에는 넣지 않아요).</p>
       </Panel>
 
       <Panel title="상품과 추첨">
@@ -199,9 +199,10 @@ export default function Rules() {
           <li><b>한 사람은 하나만 받아요.</b> 겹치면 큰 상을 받고, 빈 자리는 다시 채워요.</li>
           <li><b>종이 추첨</b>({[...paperRanks, rank(PRIZES.grand)].join("·")}): 송년회에서 각자 응모권 수만큼 자기 이름 종이를 통에 넣고 직접 뽑아요. {paperRanks.join("·")}을 먼저 뽑고, {rank(PRIZES.grand)}은 마지막에 뽑아요({rank(PRIZES.grand)}은 이미 상을 받은 사람이 뽑혀도 {rank(PRIZES.grand)}이고, 그 사람의 원래 자리는 다시 채워요).</li>
           <li><b>{PRIZES.bestManito.label}</b>: 응모권이 가장 많은 순서예요. 동점이면 내 미션에 달린 후기가 받은 공감, 그래도 같으면 사이트가 무작위로 가려요.</li>
-          <li><b>{PRIZES.bestReview.label}</b>: 익명 피드에서 공감을 가장 많이 받은 후기예요. 그 미션의 두 사람(후기를 쓴 사람과 마니또)이 누른 공감은 빼고, 동점이면 먼저 쓴 후기예요.</li>
+          <li><b>{PRIZES.bestReview.label}</b>: 익명 피드에서 공감을 많이 받은 순서로 후기 {PRIZES.bestReview.count}편이에요(후기를 쓴 사람이 받아요. 한 사람이 두 자리를 받지는 않아요). 그 미션의 두 사람(후기를 쓴 사람과 마니또)이 누른 공감은 빼고, 동점이면 먼저 쓴 후기예요.</li>
           <li><b>{onlineRank}</b>: 인원이 많아 사이트가 뽑아요. 결과 탭의 "추첨 검증"으로 누구나 다시 계산해 볼 수 있어요.</li>
-          <li>"추후 공지"인 상의 금액과 인원은 정해지는 대로 알려 드려요.</li>
+          {PRIZES_ANNOUNCED.length < PRIZES.tiers.length + 3 && <li>"추후 공지"인 상의 금액과 인원은 정해지는 대로 알려 드려요.</li>}
+          <li>황금 카드 커피 쿠폰({GOLD_DRAW.prize})은 위 상과 별개예요. 황금 카드 쿠폰에 뽑힌 사람도 위 상을 받을 수 있어요.</li>
         </ul>
       </Panel>
 
@@ -212,7 +213,7 @@ export default function Rules() {
           <li><b>사실과 다르게 적었다면</b> 내 프로필 탭의 "사실과 다르면 바로잡기"로 공개된 칸마다 한 번 고칠 수 있어요(최종 지목 마감 전까지). 고치면 내 대상에게 "내 마니또가 단서를 바로잡았어요" 알림이 가요.</li>
           <li>송년회에서 마니또가 공개될 때 <b>단서가 사실과 다르면 불이익을 받을 수 있어요.</b></li>
           {partsInUse && <li>최종 지목이 열리면 마지막 단서로 <b>마니또의 파트</b>가 공개돼요.</li>}
-          <li>지목은 마감 전까지 바꿀 수 있어요. 지목하지 않으면 정답 응모권이 없어요.</li>
+          <li><b>최종 지목은 {GUESS_DUE.label}까지</b> 받아요. 그 전까지는 바꿀 수 있고, 지목하지 않으면 정답 응모권이 없어요.</li>
         </ul>
       </Panel>
 

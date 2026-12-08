@@ -62,6 +62,10 @@ export function cardCost(choice) {
  *    ③ 확인이 없는 미인증 주차(대상이 참여 중)는 마니또도 받는 사람도 받지 못한다.
  *  - 파트 대항전: 미션 완수율 1위 파트원에게 1장(동률이면 모두). 내 미션이 1건 이상 인증된 사람만.
  *  - 가입 안 한 사람, 중도 이탈, 수상 제외는 0장.
+ *    단, 짝을 이어 붙여 빠진 사람(handover 기록의 left, 가입한 사람)은 빠지기 전까지 한 것의 응모권(내 미션·카드·인증 입력·보상)과
+ *    우승 파트 응모권을 받는다(사용자가 정함, 12/8: "여태까지의 응모권, 파트가 1등해서 받을 응모권도 인정"). 지금 짝이 없어 은신·정답 지목은 없다.
+ *    이 사람은 여전히 "불참"으로 본다: 파트 대항전 완수율(분모·분자)에는 넣지 않고, 그 사람의 마니또가 완료를 알린 미션은 인증 없이 인정한다.
+ *    (중도 이탈 표시를 풀면 3주치가 파트 분모에 들어가 그 파트만 불리해진다 — 표시는 그대로 둔다. 0장으로 하려면 수상 제외로 표시한다.)
  */
 export function computeTickets({ people, assignments, giverCodes, redemptions, missions, guesses, deliveries = [], verdicts = {}, cluesDone = null, angels = {}, angelGifts = [], handover = null }) {
   const out = {};
@@ -167,7 +171,9 @@ export function computeTickets({ people, assignments, giverCodes, redemptions, m
   }
 
   const zero = new Set(people.filter((p) => p.disqualified).map((p) => p.pid));
-  for (const pid of absent) zero.add(pid);
+  // 짝을 이어 붙여 빠진 사람(가입했고 handover 기록에 있는 중도 이탈)은 빠지기 전까지의 응모권을 그대로 둔다
+  const kept = new Set(people.filter((p) => p.dropout && p.joined !== false && at.left.has(p.pid)).map((p) => p.pid));
+  for (const pid of absent) if (!kept.has(pid)) zero.add(pid);
 
   // 파트 대항전
   const winners = new Set(partStandings(people, out).filter((x) => x.winner).map((x) => x.part));
@@ -182,7 +188,8 @@ export function computeTickets({ people, assignments, giverCodes, redemptions, m
 }
 
 const hasPart = (p) => p.part != null && p.part !== "";
-const active = (p) => hasPart(p) && p.joined !== false && !p.dropout; // 대항전에 세는 사람: 파트가 있고 불참이 아닌 사람
+// 대항전에 세는 사람: 파트가 있고 불참이 아닌 사람. 중도 이탈은 분모·분자 모두에서 뺀다(짝을 이어 붙여 빠진 사람도 — 응모권은 computeTickets가 따로 인정)
+const active = (p) => hasPart(p) && p.joined !== false && !p.dropout;
 
 // 순위 매기기: 완수율(done / max) 내림차순. 나눗셈 오차 없이 비교한다. winner = 완수율이 0보다 크고 1위(동률 포함)
 function rankParts(byPart) {
@@ -286,11 +293,12 @@ export const ONLINE_PRIZE = PRIZES.tiers.find((t) => t.how === "online"); // 사
  *             t6 = 사이트가 뽑아 저장한 6등(저장한 뒤에는 아무것도 바꿀 수 없다. 보안 규칙).
  *   withGrand: false면 1등을 뽑기 전 모습(발표 순서가 2등 → 3등 → 4등 → 5등 → 1등이라, 앞 장면은 1등을 뽑기 전 그대로 보여 준다)
  *
- * 큰 상이 우선이다: 1등(종이, 누구든) → 2등(1등을 뺀 응모권 최다) → 3등(앞 사람을 뺀 공감 1위 후기) → 4등 → 5등(종이로 뽑힌 이름 중 앞에서 받지 않은 사람).
+ * 큰 상이 우선이다: 1등(종이, 누구든) → 2등(1등을 뺀 응모권 최다) → 3등(앞 사람을 뺀 공감 많은 순 후기, PRIZES.bestReview.count명.
+ *   한 사람의 후기가 여러 개 올라 있어도 한 자리만 받는다) → 4등 → 5등(종이로 뽑힌 이름 중 앞에서 받지 않은 사람).
  *   - 1등이 2~5등과 겹치면 그 사람은 1등만 받고, 그 자리는 다시 채운다: 2등은 다음 순위, 3등은 다음 후기, 4·5등은 종이를 더 뽑는다(open).
  *   - 2·3등 자리를 채운 사람이 이미 4·5등으로 뽑혀 있었다면 더 큰 상으로 올라가고, 비게 된 4·5등 자리를 다시 뽑는다.
  *     (응모권이 더 많은 사람이 더 작은 상에 머물지 않게. 상을 받는 사람 수는 같다)
- * 반환: { seed, grand: [pid], best: [pid], review: 후기|null, t4: [pid], t5: [pid], t6: [pid]|null(아직 안 뽑음),
+ * 반환: { seed, grand: [pid], best: [pid], reviews: [후기](3등, 공감 많은 순), t4: [pid], t5: [pid], t6: [pid]|null(아직 안 뽑음),
  *         open: { grand, t4, t5 } 더 뽑아야 하는 수, dropped: { t4: [pid], t5: [pid] } 더 큰 상을 받아 빠진 이름, taken: Set(1~5등 수상자) }
  */
 export function resolvePrizes({ tickets = {}, tieBreak = {}, reviews = [], draws = {}, withGrand = true }) {
@@ -299,7 +307,7 @@ export function resolvePrizes({ tickets = {}, tieBreak = {}, reviews = [], draws
   const entered = (key) => [...new Set((draws?.[key]?.winners || []).filter(has))]; // 응모권이 없는 이름·중복은 버린다
   const taken = new Set();
   const left = () => Object.keys(tickets).filter((pid) => has(pid) && !taken.has(pid)).length;
-  const out = { seed, grand: [], best: [], review: null, t6: draws?.t6 ? [...(draws.t6.winners || [])] : null, open: {}, dropped: {}, taken };
+  const out = { seed, grand: [], best: [], reviews: [], t6: draws?.t6 ? [...(draws.t6.winners || [])] : null, open: {}, dropped: {}, taken };
 
   const grandEntered = entered(PRIZES.grand.key).slice(0, PRIZES.grand.count);
   out.grand = withGrand ? grandEntered : [];
@@ -309,15 +317,23 @@ export function resolvePrizes({ tickets = {}, tieBreak = {}, reviews = [], draws
   if (seed != null) { // 2·3등은 숫자를 넣은 뒤에 정해진다
     out.best = seededTop(tickets, PRIZES.bestManito, seed, taken, tieBreak);
     out.best.forEach((pid) => taken.add(pid));
-    out.review = reviews.find((x) => !taken.has(x.receiverPid)) || null;
-    if (out.review) taken.add(out.review.receiverPid);
+    for (const x of reviews) {
+      if (out.reviews.length >= PRIZES.bestReview.count) break;
+      if (taken.has(x.receiverPid)) continue; // 더 큰 상을 받았거나, 이미 앞 순위 후기로 3등을 받은 사람
+      out.reviews.push(x);
+      taken.add(x.receiverPid);
+    }
   }
-  for (const p of PAPER_TIERS) {
-    const names = entered(p.key);
+  const paperNames = Object.fromEntries(PAPER_TIERS.map((p) => [p.key, entered(p.key)]));
+  for (const [i, p] of PAPER_TIERS.entries()) {
+    const names = paperNames[p.key];
     out[p.key] = names.filter((pid) => !taken.has(pid)).slice(0, p.count);
     out.dropped[p.key] = names.filter((pid) => taken.has(pid));
     out[p.key].forEach((pid) => taken.add(pid));
-    out.open[p.key] = Math.max(0, Math.min(p.count - out[p.key].length, left()));
+    // 더 뽑을 수 있는 사람: 아직 아무 상도 없는 사람. 뒤 등수에 이미 뽑혀 있는 사람은 뺀다(그 사람의 종이가 또 나오면 "이미 수상자"라 다시 뽑는다
+    // — 넣지 않으면, 응모권 있는 사람이 상보다 적을 때 "겹친 자리 다시 채우기"에서 채울 수 없는 자리를 기다리며 멈춘다)
+    const heldLater = new Set(PAPER_TIERS.slice(i + 1).flatMap((q) => paperNames[q.key].slice(0, q.count)).filter((pid) => !taken.has(pid)));
+    out.open[p.key] = Math.max(0, Math.min(p.count - out[p.key].length, left() - heldLater.size));
   }
   return out;
 }
