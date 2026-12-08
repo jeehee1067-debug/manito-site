@@ -74,7 +74,12 @@ async function shot(page, name, full = true) {
   shotNo++;
   await page.screenshot({ path: `${SHOT}${String(shotNo).padStart(2, "0")}-${name}.png`, fullPage: full });
 }
-const tab = (page, name) => page.locator("nav.tabs button", { hasText: name }).click();
+// 공개 단계의 참여자 휴대폰에는 "발표 따라 보기"가 화면을 덮고 있을 수 있다 — 탭을 누르기 전에 "목록으로 보기"로 닫는다
+const tab = async (page, name) => {
+  const back = page.locator(".presenter.is-viewer").getByRole("button", { name: "목록으로 보기" });
+  if (await back.count()) await back.click();
+  await page.locator("nav.tabs button", { hasText: name }).click();
+};
 // 지금 보이는 탭(한 번 연 탭은 숨겨 둔 채 남아 있어서, 페이지 전체에서 글자를 세면 숨긴 탭까지 센다)
 const shown = (page) => page.locator(".tab-page:not([hidden])");
 async function advance(admin, to) {
@@ -1115,6 +1120,47 @@ const step = (s) => console.log("▶", s);
     await sp.getByRole("button", { name: "이름 종이 접기" }).click();
     console.log(`  종이 추첨 준비: 응모권이 있는 ${m[1]}명, 이름 종이 ${m[2]}장(응모권 합계와 같음)`);
   }
+  {
+    // 응모권 한눈에 표(송년회에서 이름 종이를 나눠 줄 때 본다)와 엑셀(CSV)
+    const sheet = panel(admin, "집계").locator(".result-sheet");
+    const saved = fields(await readDoc("results/public")).tickets;
+    const slips = Object.values(saved).reduce((a, b) => a + b, 0);
+    const head = (await sheet.locator("p").first().innerText()).replace(/\s+/g, " ");
+    assert.match(head, new RegExp(`${N}명 중 응모권이 있는 사람 ${Object.values(saved).filter((n) => n > 0).length}명, 모두 ${slips}장`), head);
+    await sheet.getByText("마니또 공개가 끝난 뒤").waitFor(); // 종이 장수로 정답 지목·은신을 짐작할 수 있다는 경고
+    assert.equal(await sheet.locator("table").count(), 0, "표는 눌러야 보인다");
+    await sheet.getByRole("button", { name: "응모권 표 보기" }).click();
+    assert.equal(await sheet.locator("tbody tr").count(), N, "한 사람 한 줄");
+    for (const p of PEOPLE) {
+      const row = sheet.locator("tbody tr").filter({ has: admin.locator("td:first-child", { hasText: p.name }) });
+      assert.equal((await row.locator("td").nth(2).innerText()).trim(), `${saved[pidOf[p.name]]}장`, `${p.name}의 응모권`);
+    }
+    assert.equal((await sheet.locator("tfoot td").nth(2).innerText()).trim(), `${slips}장`, "합계");
+    const [dl] = await Promise.all([admin.waitForEvent("download"), sheet.getByRole("button", { name: "엑셀로 받기 (CSV)" }).click()]);
+    assert.match(dl.suggestedFilename(), /^manito-tickets-\d{8}-\d{4}\.csv$/);
+    const csv = require("node:fs").readFileSync(await dl.path(), "utf8");
+    const lines = csv.slice(1).trim().split(/\r?\n/).map((l) => l.replace(/"/g, ""));
+    assert.equal(csv.charCodeAt(0), 0xfeff);
+    assert.equal(lines.length, N + 1);
+    assert.match(lines[0], /^이름,파트,응모권\(종이 장수\),미션,카드 추가분,비용 카드,인증 입력,못 받은 주차 보상,은신,정답 지목,우승 파트,수호천사,비고$/);
+    await sheet.getByRole("button", { name: "표 접기" }).click();
+    console.log(`  응모권 표: ${head.split(" 이름 종이를")[0]} / CSV ${dl.suggestedFilename()} ${lines.length}줄`);
+  }
+  {
+    // 발표 화면 미리 보기(집계 단계): 처음부터 넘겨 볼 수 있고 아무것도 저장하지 않는다
+    await tab(admin, "결과");
+    await panel(admin, "발표 화면 미리 보기").getByRole("button", { name: "미리 보기 열기 (저장 안 함)" }).click();
+    const pv = admin.locator(".presenter");
+    await pv.getByText("미리 보기 · 저장 안 함").waitFor();
+    await pv.locator(".pres-title", { hasText: "오늘의 식순" }).waitFor();
+    for (let k = 0; k < 6; k++) { await pv.getByRole("button", { name: "다음 ▶" }).click(); await admin.waitForTimeout(350); }
+    await pv.getByRole("button", { name: "닫기" }).click();
+    await admin.waitForTimeout(600);
+    assert.equal(fields(await readDoc("results/public")).step, 0, "미리 보기는 공개 범위(step)를 바꾸지 않는다");
+    assert.equal((await readDoc("public/stage")).fields, undefined, "미리 보기는 진행 표시(public/stage)를 쓰지 않는다");
+    await tab(admin, "운영");
+    console.log("  발표 화면 미리 보기: 여섯 장면을 넘겨도 results/public.step = 0, public/stage 없음");
+  }
   console.log("  ", scoreText);
   // 3등 베스트 후기상은 운영자가 고르지 않는다: 공감을 가장 많이 받은 후기(자기 공감 제외)
   assert.equal(await panel(admin, "베스트 후기상 고르기").count(), 0, "운영자가 후기를 고르는 칸이 없다");
@@ -1327,7 +1373,7 @@ const step = (s) => console.log("▶", s);
   const want6 = S.drawOnline((await prizeIn()).tickets, SEED, after.taken);
   await require("./helpers.cjs").finishOnline(pres, admin);
   if (want6.length === 0) await pres.getByText("당첨자 없음").waitFor({ timeout: 8000 });
-  else { await pres.getByText("휴대폰 결과 탭에서 내 이름을 확인하세요").waitFor({ timeout: 8000 }); assert.deepEqual((await presNames()).sort(), names(want6).sort()); }
+  else { await pres.getByText("명이 뽑혔어요!").waitFor({ timeout: 8000 }); assert.deepEqual((await presNames()).sort(), names(want6).sort()); }
   const draws = (await prizeIn()).draws;
   assert.deepEqual(draws.t6.winners, want6);
   assert.deepEqual(Object.keys(draws).sort(), ["grand", "seed", "t4", "t6"], "저장하는 것: 숫자, 종이로 뽑힌 이름(1·4등), 6등. 2·3등은 저장하지 않는다(계산한다)");

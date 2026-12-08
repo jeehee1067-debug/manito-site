@@ -15,7 +15,12 @@ const PART = { 가나: "가파트", 다라: "가파트", 마바: "나파트", �
 const errors = [], dialogs = [];
 const step = (s) => console.log("▶", s);
 const panel = (page, title) => page.locator("section.panel:visible", { has: page.locator("h2.panel-title", { hasText: title }) });
-const tab = (page, name) => page.locator("nav.tabs button", { hasText: name }).click();
+// 공개 단계의 참여자 휴대폰에는 "발표 따라 보기"가 화면을 덮고 있을 수 있다 — 탭을 누르기 전에 "목록으로 보기"로 닫는다
+const tab = async (page, name) => {
+  const back = page.locator(".presenter.is-viewer").getByRole("button", { name: "목록으로 보기" });
+  if (await back.count()) await back.click();
+  await page.locator("nav.tabs button", { hasText: name }).click();
+};
 const rest = async (path) => (await fetch(`${FS}/${path}`, { headers: { Authorization: "Bearer owner" } })).json();
 const val = (v) => v.stringValue ?? (v.integerValue !== undefined ? Number(v.integerValue) : v.booleanValue ?? (v.mapValue ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, val(x)])) : null));
 

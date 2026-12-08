@@ -6,14 +6,19 @@ const readTarget = async (p) => { const b = p.locator(".target-toggle:visible");
 const showSecrets = async (p) => { for (const b of await p.getByRole("button", { name: "초대 코드·메일 보기" }).all()) await b.click(); };
 
 const panel = (page, title) => page.locator("section.panel:visible", { has: page.locator("h2.panel-title", { hasText: title }) });
-const tab = (page, name) => page.locator("nav.tabs button", { hasText: name }).click();
+// 공개 단계의 참여자 휴대폰에는 "발표 따라 보기"가 화면을 덮고 있을 수 있다 — 탭을 누르기 전에 "목록으로 보기"로 닫는다
+const tab = async (page, name) => {
+  const back = page.locator(".presenter.is-viewer").getByRole("button", { name: "목록으로 보기" });
+  if (await back.count()) await back.click();
+  await page.locator("nav.tabs button", { hasText: name }).click();
+};
 async function reset() {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${P}/databases/(default)/documents`, { method: "DELETE" });
   await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${P}/accounts`, { method: "DELETE" });
 }
-// 6등은 큰 화면에서 약 3초에 한 명씩 공개된다. 검증에서는 "남은 N명 한꺼번에 보기"로 넘긴다(한 명씩 나오는 것은 stage.cjs가 확인).
+// 6등은 발표 화면에서 약 3초에 한 명씩 공개된다. 검증에서는 "남은 N명 한꺼번에 보기"로 넘긴다(한 명씩 나오는 것은 stage.cjs가 확인).
 async function finishOnline(pres, page) {
-  const done = pres.getByText(/당첨자 없음|휴대폰 결과 탭에서 내 이름을 확인하세요/).first();
+  const done = pres.getByText(/당첨자 없음|명이 뽑혔어요!/).first();
   const skip = pres.getByRole("button", { name: /한꺼번에 보기/ });
   for (let k = 0; k < 80; k++) {
     if (await done.count()) return;
