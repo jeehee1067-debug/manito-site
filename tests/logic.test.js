@@ -2771,3 +2771,89 @@ test("수호천사 미션 대신 확인하기: 운영자가 고른 미션만 확
   assert.equal(recapScreenStats({ angelGifts: gifts }).angelMissions, 1);
   assert.equal(recapScreenStats({ angelGifts: merged }).angelMissions, 2);
 });
+
+// 최종 지목 보완(사용자가 정함, 12/9): 마감 뒤 처음 운영자가 대신 입력한 지목과, 직접 지목하지 않은 사람의 3주차 추측을 최종 지목으로 본다
+test("최종 지목 보완: 직접 한 지목 → 대신 입력 → 3주차 추측 순서, 켜야 반영, 집계와 짝 현황", async () => {
+  const { FALLBACK_WEEK, GUESS_SRC_LABEL, finalGuessAdds, finalGuessRecord, guessSources, withFinalGuess } = await import("../src/lib/finalGuess.js");
+  assert.equal(FALLBACK_WEEK, 3);
+  // 원: A → B → C → D → E → A (A가 B의 마니또). E는 중도 이탈, F는 가입 안 함
+  const people = ["A", "B", "C", "D", "E", "F"].map((pid) => ({ pid, part: pid, joined: pid !== "F", dropout: pid === "E" }));
+  const own = { A: { guessPid: "C" } }; // A만 직접 지목(틀림 — A의 마니또는 E)
+  const mid = {
+    A: { guesses: { 3: "E" } }, // 직접 지목했으므로 쓰이지 않는다
+    B: { guesses: { 1: "D", 3: "A" } }, // 맞음
+    C: { guesses: { 3: "A" } }, // 틀림(C의 마니또는 B)
+    D: { guesses: { 2: "C" } }, // 3주차 추측 없음(2주차 것은 쓰지 않는다)
+    E: { guesses: { 3: "D" } }, // 중도 이탈
+    F: { guesses: { 3: "A" } }, // 가입 안 함
+  };
+  // 기록 읽기: 모양이 틀린 줄(자기 자신·빈 값)은 버린다
+  const rec = finalGuessRecord({ week3: true, items: { D: { guessPid: "C", at: 5, by: "u" }, C: { guessPid: "C" }, X: null, B: { guessPid: "" } } });
+  assert.deepEqual(rec, { week3: true, items: { D: { guessPid: "C", at: 5, by: "u" } } });
+  assert.deepEqual(finalGuessRecord(null), { week3: false, items: {} });
+  assert.equal(finalGuessRecord({ week3: "yes" }).week3, false, "true일 때만 켜짐");
+
+  // 꺼져 있고 대신 입력도 없으면 아무것도 달라지지 않는다
+  assert.deepEqual(finalGuessAdds(own, finalGuessRecord(null), mid, people), []);
+  assert.deepEqual(withFinalGuess(own, finalGuessRecord(null), mid, people), own);
+  assert.deepEqual(withFinalGuess(own, null, mid, people), own);
+
+  const adds = finalGuessAdds(own, rec, mid, people);
+  assert.deepEqual(adds, [
+    { pid: "B", guessPid: "A", src: "week3" },
+    { pid: "C", guessPid: "A", src: "week3" },
+    { pid: "D", guessPid: "C", src: "proxy" },
+  ], "직접 지목한 A·중도 이탈 E·가입 안 한 F는 빠지고, D는 대신 입력");
+  const merged = withFinalGuess(own, rec, mid, people);
+  assert.equal(merged.A, own.A, "직접 한 지목은 그대로");
+  assert.deepEqual(merged.B, { guessPid: "A", src: "week3" });
+  assert.deepEqual(guessSources(merged), { B: "week3", C: "week3", D: "proxy" });
+  assert.equal(own.B, undefined, "원래 자료는 그대로");
+  // 대신 입력이 3주차 추측보다 먼저
+  const both = finalGuessRecord({ week3: true, items: { B: { guessPid: "D" } } });
+  assert.deepEqual(withFinalGuess(own, both, mid, people).B, { guessPid: "D", src: "proxy" });
+  // 명단에 없는 사람·자기 자신을 가리키는 추측은 쓰지 않는다
+  assert.deepEqual(finalGuessAdds({}, { week3: true, items: {} }, { B: { guesses: { 3: "Z" } }, C: { guesses: { 3: "C" } } }, people), []);
+  // 직접 지목한 사람에게 대신 입력이 남아 있어도 직접 한 것이 먼저
+  assert.deepEqual(finalGuessAdds(own, finalGuessRecord({ items: { A: { guessPid: "E" } } }), mid, people), []);
+  assert.deepEqual(Object.keys(GUESS_SRC_LABEL).sort(), ["proxy", "week3"]);
+
+  // 집계: 맞힌 B(3주차 추측)·D(대신 입력)는 정답 지목 +1, 틀린 C는 그대로
+  const base = { people: people.filter((p) => p.pid !== "F"), assignments: { A: "B", B: "C", C: "D", D: "E", E: "A" }, giverCodes: {}, missions: {}, redemptions: {} };
+  const flat = (g) => Object.fromEntries(Object.entries(g).map(([r, x]) => [r, x.guessPid]));
+  const before = computeTickets({ ...base, guesses: flat(own) });
+  const after = computeTickets({ ...base, guesses: flat(merged) });
+  assert.deepEqual(["A", "B", "C", "D"].map((p) => before[p].guess), [0, 0, 0, 0]);
+  assert.deepEqual(["A", "B", "C", "D"].map((p) => after[p].guess), [0, TICKET_RULES.correctGuess, 0, TICKET_RULES.correctGuess]);
+
+  // 짝 현황: 지목 칸에 출처
+  const rows = pairRows({ assignments: { A: { receiverPid: "B" }, B: { receiverPid: "C" } }, giverCodes: {}, missions: {}, redemptions: {}, reports: {}, verdicts: {}, guesses: merged });
+  const rowB = rows.find((r) => r.receiverPid === "B"), rowC = rows.find((r) => r.receiverPid === "C");
+  assert.deepEqual([rowB.guessPid, rowB.guessSrc, rowB.correct], ["A", "week3", true]);
+  assert.deepEqual([rowC.guessPid, rowC.guessSrc, rowC.correct], ["A", "week3", false]);
+  assert.equal(pairRows({ assignments: { E: { receiverPid: "A" } }, giverCodes: {}, missions: {}, redemptions: {}, reports: {}, verdicts: {}, guesses: merged })[0].guessSrc, null, "직접 한 지목에는 출처 표시 없음");
+});
+
+test("최종 지목 보완: 맞힌 3주차 추측이 반영되면 그 마니또는 은신 응모권을 받지 못하고, 결과 표 비고에 출처", async () => {
+  const { withFinalGuess, finalGuessRecord } = await import("../src/lib/finalGuess.js");
+  const { resultRows } = await import("../src/lib/resultSheet.js");
+  // A → B. A는 미션 3건이 모두 인증되고 단서 6칸을 냈다(은신 조건)
+  const people = ["A", "B"].map((pid) => ({ pid, part: pid, joined: true }));
+  const base = {
+    people, assignments: { A: "B", B: "A" }, giverCodes: { A: ["a1", "a2", "a3"], B: [] }, missions: { A: { done: { 1: true, 2: true, 3: true } } },
+    redemptions: { a1: { receiverPid: "B", slot: 1 }, a2: { receiverPid: "B", slot: 2 }, a3: { receiverPid: "B", slot: 3 } },
+    cluesDone: new Set(["A"]),
+  };
+  const mid = { B: { guesses: { 3: "A" } } };
+  const off = computeTickets({ ...base, guesses: {} });
+  assert.equal(off.A.hidden, TICKET_RULES.hidden, "지목이 없으면 은신");
+  const merged = withFinalGuess({}, finalGuessRecord({ week3: true }), mid, people);
+  const on = computeTickets({ ...base, guesses: { B: merged.B.guessPid } });
+  assert.equal(on.A.hidden, 0, "3주차 추측이 맞아 반영되면 은신 없음");
+  assert.equal(on.B.guess, TICKET_RULES.correctGuess);
+
+  const r = { pairs: [{ giverPid: "A", receiverPid: "B" }, { giverPid: "B", receiverPid: "A" }], guesses: { B: "A", A: "B" }, guessSrc: { B: "week3", A: "proxy" }, tickets: { A: 1, B: 1 }, ticketDetail: {} };
+  const rows = resultRows(r, [{ pid: "A", name: "가", part: "가" }, { pid: "B", name: "나", part: "나" }]);
+  assert.match(rows.find((x) => x.pid === "B").memo, /최종 지목은 3주차 추측을 반영/);
+  assert.match(rows.find((x) => x.pid === "A").memo, /최종 지목은 운영자가 대신 입력/);
+});

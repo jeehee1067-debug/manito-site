@@ -69,7 +69,8 @@ export function pairRows({ assignments = {}, giverCodes = {}, missions = {}, red
       slots[slot] = { status, receiverPid: slotReceiver, level: choice?.level || null, cardId: choice?.cardId || null, text: choice?.text || "", done, notes: m.notes?.[slot] || 0, code, codeSent: codeSent.has(key), reported, verdict, voided: Boolean(red?.voided), proxy: Boolean(red?.proxy && !red.voided) };
     }
     const guessPid = left ? null : guesses[receiverPid]?.guessPid || null;
-    return { giverPid, receiverPid, left, slots, guessPid, correct: !left && guessPid === giverPid };
+    // guessSrc: 최종 지목 보완으로 더해진 지목이면 그 출처("proxy" 운영자가 대신 입력 | "week3" 3주차 추측, lib/finalGuess.js)
+    return { giverPid, receiverPid, left, slots, guessPid, guessSrc: (guessPid && guesses[receiverPid]?.src) || null, correct: !left && guessPid === giverPid };
   });
 }
 
