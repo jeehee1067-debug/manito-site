@@ -3,7 +3,7 @@ import { useApp } from "../App.jsx";
 import { Panel } from "../ui.jsx";
 import { firebaseConfig } from "../firebase.config.js";
 import { MAILTO_SAFE_LEN, inviteMessage, inviteRecipients, joinUrl, mailtoHref, profileMessage, profileRecipients } from "../lib/inviteMail.js";
-import { FIRST_CLUE_DATE, PHASE, PROFILE_DUE, shortDate, weekDeadline } from "../lib/constants.js";
+import { FIRST_CLUE_DATE, GUESS_DUE, PHASE, PROFILE_DUE, shortDate, weekDeadline } from "../lib/constants.js";
 import { reminderMessage, reminderTargets } from "../lib/reminders.js";
 
 // 운영자의 회사 메일에서 보내는 안내 메일 작성기. 사이트에는 서버가 없어 직접 보내지 못한다:
@@ -139,14 +139,16 @@ export function ProfileMail({ roster, progress }) {
 // rows: 짝 현황(pairs.js pairRows), roster: 명단 원본
 export function ReminderMail({ roster, rows, week, phase }) {
   const canMission = phase === PHASE.RUNNING;
+  const canGuess = phase === PHASE.GUESSING; // 최종 지목 단계: 아직 지목하지 않은 사람에게
   const [kind, setKind] = useState("verify");
-  const k = canMission ? kind : "verify";
+  const k = (kind === "mission" && canMission) || (kind === "guess" && canGuess) ? kind : "verify";
   const url = window.location.origin + window.location.pathname;
-  const deadline = weekDeadline(week)?.label || "";
+  const deadline = k === "guess" ? GUESS_DUE.label : weekDeadline(week)?.label || "";
   const initial = useMemo(() => reminderMessage({ kind: k, url, deadline }), [k, url, deadline]);
   const verify = reminderTargets(rows, roster, { kind: "verify", week });
   const mission = canMission ? reminderTargets(rows, roster, { kind: "mission", week }) : [];
-  const targets = k === "verify" ? verify : mission;
+  const guess = canGuess ? reminderTargets(rows, roster, { kind: "guess", week }) : [];
+  const targets = k === "verify" ? verify : k === "guess" ? guess : mission;
   const emails = [...new Set(targets.map((t) => t.email).filter(Boolean))].sort();
   const noEmail = targets.filter((t) => !t.email).map((t) => t.name);
   return (
@@ -155,20 +157,23 @@ export function ReminderMail({ roster, rows, week, phase }) {
         사이트를 열면 그 사람 화면 맨 위에 "할 일"이 이미 떠요. 사이트를 안 여는 사람에게는 <b>내 회사 메일에서</b> 이 안내를 보내 주세요(사이트가 직접 보내지는 못해요).
         받는 사람은 <b>숨은 참조(BCC)</b>로 들어가고, 본문에는 누가 누구의 마니또인지·몇 주차인지 적지 않았어요.
       </p>
-      {canMission && (
+      {(canMission || canGuess) && (
         <div className="chip-row">
           <button className={k === "verify" ? "chip is-on" : "chip"} onClick={() => setKind("verify")}>인증 안 한 대상 {verify.length}명</button>
-          <button className={k === "mission" ? "chip is-on" : "chip"} onClick={() => setKind("mission")}>미션 안 한 마니또 {mission.length}명</button>
+          {canMission && <button className={k === "mission" ? "chip is-on" : "chip"} onClick={() => setKind("mission")}>미션 안 한 마니또 {mission.length}명</button>}
+          {canGuess && <button className={k === "guess" ? "chip is-on" : "chip"} onClick={() => setKind("guess")}>최종 지목 안 한 사람 {guess.length}명</button>}
         </div>
       )}
       <p className="small">
         {k === "verify"
           ? "마니또가 완료를 알렸는데 아직 인증하지 않은 주차가 있는 사람이에요(3주차 칭찬 카드 포함, \"받은 게 없어요\"로 신고했거나 운영진이 확인한 주차는 빼요)."
-          : `${week}주차 미션을 아직 완료하지 않은 사람이에요(${deadline} 마감. 지난 주차는 마감돼서 넣지 않아요).`}
+          : k === "guess"
+            ? `최종 지목을 아직 하지 않은 사람이에요(${deadline} 마감으로 안내). 본문의 마감 시각은 고쳐서 보낼 수 있어요.`
+            : `${week}주차 미션을 아직 완료하지 않은 사람이에요(${deadline} 마감. 지난 주차는 마감돼서 넣지 않아요).`}
         {" "}가입 안 한 사람과 중도 이탈로 표시한 사람은 빼요.
       </p>
       <p className="small reminder-who">
-        {targets.length ? <>받는 사람: {targets.map((t) => `${t.name}(${t.slots.map((x) => `${x}주차`).join("·")})`).join(", ")}</> : "지금은 보낼 사람이 없어요."}
+        {targets.length ? <>받는 사람: {targets.map((t) => (t.slots.length ? `${t.name}(${t.slots.map((x) => `${x}주차`).join("·")})` : t.name)).join(", ")}</> : "지금은 보낼 사람이 없어요."}
         {noEmail.length > 0 && ` 아이디가 없어 메일을 못 받는 사람: ${noEmail.join(", ")}.`}
       </p>
     </MailComposer>

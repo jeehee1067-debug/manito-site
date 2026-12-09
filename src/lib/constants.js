@@ -1,7 +1,7 @@
 export const PHASES = ["준비", "미션 진행", "최종 지목", "마감", "집계", "공개"];
 // 마감(3): 지목까지 끝나고 집계를 기다리는 단계. 예전에는 투표 단계였다(투표는 없앴고, 단계는 한 칸씩만 넘어가므로 번호는 그대로 둔다)
 // 화면 코드 버전(배포할 때마다 올린다). 발표 화면이 이 값을 public/stage.build에 남기고, 더 예전 코드로 열려 있는 휴대폰은 맨 위 줄에 "새로 고침"을 보인다(StageBar).
-export const APP_BUILD = 2026120903;
+export const APP_BUILD = 2026120904;
 export const PHASE = { SETUP: 0, RUNNING: 1, GUESSING: 2, CLOSED: 3, SCORING: 4, REVEAL: 5 };
 
 export const REVIEW_MIN = 20;
@@ -67,7 +67,7 @@ export const SCHEDULE = [
   { date: "2026-11-27", kind: "clue", text: "단서 2개 공개" },
   { date: "2026-12-01", time: "12:00", due: "11:00", kind: "week", text: "3주차 미션 시작 (2주차 미션은 11:00 마감 · 전원 칭찬 한 줄 + 원하면 카드 미션)" },
   { date: "2026-12-04", kind: "clue", text: "단서 2개 공개" },
-  { date: "2026-12-08", time: "12:00", due: "11:00", kind: "close", text: "최종 지목 시작 (3주차 미션은 11:00 마감 · 마지막 단서: 파트) · 최종 지목은 밤 12시(자정)까지" },
+  { date: "2026-12-08", time: "12:00", due: "11:00", kind: "close", text: "최종 지목 시작 (3주차 미션은 11:00 마감 · 마지막 단서: 파트) · 최종 지목은 12/9(수) 낮 12시까지" },
   { date: "2026-12-09", kind: "party", text: "송년회: 응모권 집계, 정체 공개, 시상, 추첨" },
 ];
 // 최종 지목 마감 안내(화면 문구용). 사용자가 정함, 12/8: 공지는 "12/8에서 12/9로 넘어가는 자정"으로 하고, 그 뒤에도 실제로는 받는다
@@ -75,7 +75,8 @@ export const SCHEDULE = [
 // 실제로 닫히는 것은 운영자가 운영 화면에서 "다음 단계로"(마감)를 누를 때다(자동으로 닫히지 않는다). 주차 미션의 안내 마감(due)과 같은 방식:
 // 안내한 시각이 지나면 화면은 "마감 시각이 지났어요. 곧 닫히니 지금 …"으로 바뀐다(guessDuePassed, 이 기기 시계 기준).
 // 받은 미션 인증·카드 확인·단서 바로잡기도 최종 지목이 닫힐 때 같이 닫힌다(보안 규칙: 단계 2까지)
-export const GUESS_DUE = { label: "12/8(화) 밤 12시(자정)", at: Date.parse("2026-12-09T00:00:00+09:00") };
+// 12/9 아침에 사용자가 "최종 지목 마감 12시로 미뤄줘" — 안내 마감을 12/9(수) 낮 12시로 늦췄다(그 전 안내는 12/8 밤 12시)
+export const GUESS_DUE = { label: "12/9(수) 낮 12시", at: Date.parse("2026-12-09T12:00:00+09:00") };
 export function guessDuePassed(now = Date.now()) { return +now >= GUESS_DUE.at; }
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 // 이 기기의 오늘 날짜 "YYYY-MM-DD"(한국 시간 기기 기준)

@@ -1660,6 +1660,25 @@ test("재촉: 참여자 할 일(인증·완료 알리기)과 운영 화면 재�
     assert.ok(m.subject.startsWith("[S1FA 마니또]") && m.body.includes("https://example.test/"));
     for (const n of ["가나", "다라", "마바", "사아"]) assert.ok(!m.body.includes(n), "본문에 이름 없음");
   }
+  // 최종 지목 안 한 사람: 짝 현황에서 지목이 없는 대상(가입 안 함·중도 이탈·이어 붙여 빠진 줄은 빼고)
+  const gRoster = [
+    { pid: "a", name: "가나", email: "a@x", uid: "u1" }, { pid: "b", name: "다라", email: "b@x", uid: "u2" },
+    { pid: "c", name: "마바", email: "c@x", uid: null }, { pid: "d", name: "사아", email: "d@x", uid: "u4", dropout: true },
+    { pid: "e", name: "자차", email: "e@x", uid: "u5" },
+  ];
+  const gRows = [
+    { giverPid: "a", receiverPid: "b", slots: {}, guessPid: null },
+    { giverPid: "b", receiverPid: "c", slots: {}, guessPid: null },
+    { giverPid: "c", receiverPid: "d", slots: {}, guessPid: null },
+    { giverPid: "d", receiverPid: "e", slots: {}, guessPid: "a" },
+    { giverPid: "e", receiverPid: "a", slots: {}, guessPid: null },
+    { giverPid: "x", receiverPid: "e", left: true, slots: {}, guessPid: null },
+  ];
+  assert.deepEqual(reminderTargets(gRows, gRoster, { kind: "guess", week: 3 }), [{ pid: "a", name: "가나", email: "a@x", slots: [] }, { pid: "b", name: "다라", email: "b@x", slots: [] }],
+    "지목한 사람·가입 안 한 사람·중도 이탈은 없다");
+  const gm = reminderMessage({ kind: "guess", url: "https://example.test/", deadline: "12/9(수) 낮 12시" });
+  assert.ok(gm.subject.includes("최종 지목") && gm.subject.includes("12/9(수) 낮 12시"));
+  assert.ok(gm.body.includes("이 사람으로 지목") && gm.body.includes("https://example.test/") && gm.body.includes("12/9(수) 낮 12시까지"));
 });
 
 test("주차별 미션 마감: 1주차는 2주차 시작, 2주차는 3주차 시작, 3주차는 미션 마감 시각에 닫힌다", async () => {
@@ -1685,10 +1704,11 @@ test("주차별 미션 마감: 1주차는 2주차 시작, 2주차는 3주차 시
   assert.equal(deadlinePassed(2, new Date("2026-12-01T10:59:00")), false);
   assert.equal(deadlinePassed(2, new Date("2026-12-01T11:30:00")), true);
   assert.equal(deadlinePassed(3, new Date("2026-12-08T10:00:00")), false);
-  // 최종 지목: 12/8에서 12/9로 넘어가는 자정(한국 시간)으로 안내한다. 그 뒤에는 "마감 시각이 지났어요"
-  assert.equal(guessDuePassed(Date.parse("2026-12-08T23:59:59+09:00")), false);
-  assert.equal(guessDuePassed(Date.parse("2026-12-09T00:00:00+09:00")), true);
-  assert.ok(GUESS_DUE.label.includes("12/8") && !/10:00/.test(GUESS_DUE.label), "화면에는 자정으로만 안내한다");
+  // 최종 지목: 12/9(수) 낮 12시(한국 시간)로 안내한다(12/9 아침에 자정에서 늦춤). 그 뒤에는 "마감 시각이 지났어요"
+  assert.equal(guessDuePassed(Date.parse("2026-12-09T11:59:59+09:00")), false);
+  assert.equal(guessDuePassed(Date.parse("2026-12-09T12:00:00+09:00")), true);
+  assert.ok(GUESS_DUE.label.includes("12/9") && GUESS_DUE.label.includes("12시"), "화면에는 12/9 낮 12시로 안내한다");
+  assert.ok(SCHEDULE.find((e) => e.kind === "close").text.includes(GUESS_DUE.label), "일정표에도 같은 마감");
   assert.equal(deadlinePassed(3, new Date("2026-12-08T11:30:00")), true);
 });
 
