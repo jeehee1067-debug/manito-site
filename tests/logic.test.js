@@ -2721,3 +2721,53 @@ test("인증 대신 하기: 운영자가 대신 인증한 미션은 직접 인�
   assert.deepEqual(goldCandidates({ ...gArgs, redemptions: own }), []);
   assert.deepEqual(goldCandidates({ ...gArgs, redemptions: merged }), ["A"]);
 });
+
+test("수호천사 미션 대신 확인하기: 운영자가 고른 미션만 확인으로 세고, 대상 응모권은 적은 대로, 대상이 직접 확인한 것이 먼저", async () => {
+  const { proxyAngelCandidates, proxyAngelItems, proxyAngelState, withProxyAngel } = await import("../src/lib/proxyRedeem.js");
+  const { angelGiftStatus } = await import("../src/lib/angels.js");
+  const { recapScreenStats } = await import("../src/lib/recap.js");
+  // A → B → C → D → A. D가 B의 수호천사(B의 마니또 A가 아무것도 안 함). 1번은 대상이 표시 안 함, 2번은 대상이 직접 확인
+  const gifts = {
+    B_1: { receiverPid: "B", k: 1, text: "노래 추천" },
+    B_2: { receiverPid: "B", k: 2, text: "간식", confirmed: true, review: "잘 받았어요. 고마워요!" },
+  };
+  const angels = { B: { angelPid: "D" } };
+  const items = proxyAngelItems({ items: {
+    B_1: { receiverPid: "B", k: 1, entry: false, at: 5, by: "u" },
+    B_2: { receiverPid: "B", k: 2, entry: true, at: 6 },
+    C_1: { receiverPid: "C", k: 1, entry: true, at: 7 }, // 그런 미션 문서가 없다
+    X_3: { receiverPid: "X", k: 3 }, // 번호가 이상함
+    B_9: { receiverPid: "B", k: 1 }, // 문서 ID와 안 맞음
+  } });
+  assert.deepEqual(Object.keys(items).sort(), ["B_1", "B_2", "C_1"], "모양이 이상한 줄은 버린다");
+  assert.deepEqual(items.B_1, { receiverPid: "B", k: 1, entry: false, at: 5, by: "u" });
+  assert.deepEqual(proxyAngelItems(null), {});
+
+  assert.deepEqual(proxyAngelCandidates(gifts, angels), [{ id: "B_1", receiverPid: "B", k: 1, text: "노래 추천", angelPid: "D" }], "대상이 표시 안 한 미션만");
+  assert.deepEqual(proxyAngelCandidates(gifts, {}), [], "연결이 없으면 후보가 아니다");
+
+  const merged = withProxyAngel(gifts, items);
+  assert.deepEqual(merged.B_1, { receiverPid: "B", k: 1, text: "노래 추천", confirmed: true, proxy: true, noEntry: true });
+  assert.equal(merged.B_2, gifts.B_2, "대상이 직접 확인한 미션은 그대로(직접 한 확인이 먼저)");
+  assert.equal(merged.C_1, undefined, "수호천사가 알리지 않은 미션은 만들지 않는다");
+  assert.equal(gifts.B_1.confirmed, undefined, "원래 자료는 그대로");
+  assert.deepEqual([proxyAngelState("B_1", gifts), proxyAngelState("B_2", gifts), proxyAngelState("C_1", gifts)], ["used", "own", "stale"]);
+
+  // 응모권: 수호천사 D는 확인된 미션마다 +1, 대상 B의 인증 입력은 "인정"으로 적었을 때만
+  const people = ["A", "B", "C", "D"].map((pid) => ({ pid, part: "가" }));
+  const base = { people, assignments: { A: "B", B: "C", C: "D", D: "A" }, giverCodes: {}, missions: {}, guesses: {}, redemptions: {}, angels: { B: "D" } };
+  const shape = (g) => angelGiftStatus(Object.values(g)).map((x) => ({ receiverPid: x.receiverPid, k: x.k, confirmed: x.counted, ...(x.noEntry ? { noEntry: true } : {}) }));
+  const before = computeTickets({ ...base, angelGifts: shape(gifts) });
+  const after = computeTickets({ ...base, angelGifts: shape(merged) });
+  assert.equal(before.D.angel, 1); assert.equal(after.D.angel, 2, "대신 확인한 미션도 수호천사 응모권");
+  assert.equal(before.B.entries, after.B.entries, "대상 응모권을 인정하지 않으면 대상의 인증 입력은 그대로");
+  const withEntry = computeTickets({ ...base, angelGifts: shape(withProxyAngel(gifts, proxyAngelItems({ items: { B_1: { receiverPid: "B", k: 1, entry: true } } }))) });
+  assert.equal(withEntry.D.angel, 2);
+  const raw = (t) => t.B.entries;
+  // B는 자기 미션이 없어 보상은 없고 인증 입력만 센다: 직접 확인 1 → 인정하면 2
+  assert.deepEqual([raw(before), raw(withEntry)], [1, 2], "대상 응모권을 인정으로 적으면 +1");
+
+  // 결산 숫자(수호천사가 대신 챙긴 미션 수)도 같은 기준
+  assert.equal(recapScreenStats({ angelGifts: gifts }).angelMissions, 1);
+  assert.equal(recapScreenStats({ angelGifts: merged }).angelMissions, 2);
+});
