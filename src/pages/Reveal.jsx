@@ -9,6 +9,7 @@ import { PROGRAM, angelIntro, buildSlides, liveIndex, onlineShown, revealedUpTo,
 import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
 import { groupSize, reviewSize, shareGroups, shareIntro } from "../lib/reviewShow.js";
 import { photoFrames, photoMs, photoSize } from "../lib/recapPhotos.js";
+import { recapCue } from "../lib/recap.js";
 import { loadRecapPhotos, loadedRecapPhotos } from "../lib/recapPhotoStore.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
 import { PresenterDeco } from "../xmas.jsx";
@@ -766,6 +767,7 @@ function Presenter({ r, slides, onClose, dry = false }) {
         {dry ? <ViewerCtx.Provider value={DRY_CTX}><Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} recap={{ k: rkNow, setK: setRk }} /></ViewerCtx.Provider>
           : <Slide r={r} slide={slide} nameOf={nameOf} pairCount={pairCount} recap={{ k: rkNow, setK: setRk }} />}
       </div>
+      {recap && recapCue(recap, rkNow) && <p className="pres-cue" data-testid="recap-cue">🎤 {recapCue(recap, rkNow)}</p>}
       <div className={mustDraw || sync === "slow" || sync === "fail" ? "pres-controls need" : "pres-controls"}>
         {dry && <span className="small">미리 보기 · 저장 안 함</span>}
         {sync === "slow" && <span className="small pres-sync" role="alert">⚠ 휴대폰에 아직 전달되지 않았어요. 이 기기의 인터넷 연결을 확인해 주세요(이어지면 저절로 전달돼요)</span>}
@@ -921,10 +923,45 @@ function recapFrames(r, photos) {
   f.push("outro");
   return f;
 }
+// 집계 전 미리 보기(운영 화면 "결산 영상 사진" → "영상 미리 보기", 사용자가 정함 12/9: "그때 아예 처음 보는 건 좀 그렇잖아... 미리 보게 해줘"):
+// 발표 때와 같은 방식으로 운영자가 "다음"·"이전"(화살표 키)으로 넘기고, 아래에 그 화면의 멘트(recap.js RECAP_CUES)가 보인다. 아무것도 저장하지 않는다.
+// r = { stats } — 숫자는 운영 화면이 지금 자료로 계산해 넘긴다(recap.js recapScreenStats, 집계와 같은 식)
+export function RecapRehearsal({ r, note = "", onClose }) {
+  const photos = useRecapPhotos();
+  const frames = recapFrames(r, photos);
+  const [k, setK] = useState(0);
+  const last = frames.length - 1;
+  const now = Math.min(k, last);
+  const go = (d) => setK(Math.max(0, Math.min(last, now + d)));
+  useEffect(() => {
+    const on = (e) => {
+      if (["ArrowRight", "PageDown", " "].includes(e.key)) { e.preventDefault(); go(1); }
+      else if (["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); go(-1); }
+      else if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  });
+  const cue = recapCue(frames, now);
+  return (
+    <div className="presenter" role="dialog" aria-label="결산 영상 미리 보기">
+      <PresenterDeco />
+      <div className="pres-stage"><Recap r={r} ctl={{ k: now, setK }} /></div>
+      {cue && <p className="pres-cue" data-testid="recap-cue">🎤 {cue}</p>}
+      <div className="pres-controls need">
+        <span className="small">미리 보기 · 저장 안 함{note ? ` · ${note}` : ""}</span>
+        <button className="pk-btn sm" onClick={() => go(-1)} disabled={now === 0}>◀ 이전</button>
+        <span className="small"><b className="pres-recap-n">결산 화면 {now + 1} / {frames.length}</b></span>
+        <button className="pk-btn main" onClick={() => go(1)} disabled={now === last}>다음 ▶</button>
+        <button className="pk-btn sm ghost" onClick={onClose}>닫기</button>
+      </div>
+    </div>
+  );
+}
 // 화면을 넘기는 방식 세 가지:
 //  - ctl({ k, setK }): 발표 화면(운영자) — "다음"·"이전"·아래 점으로 운영자가 넘긴다(저절로 넘어가지 않는다)
 //  - 따라 보기(휴대폰 LiveView): 발표 화면이 띄운 화면(public/stage.rf)을 그대로 따라간다. 점은 누를 수 없다
-//  - 그 밖(결과 탭 "다시 보기", 운영 화면 미리 보기, 예전 코드로 넘기는 발표): 저절로 넘어가고 점으로 고를 수 있다
+//  - 그 밖(결과 탭 "다시 보기", 예전 코드로 넘기는 발표): 저절로 넘어가고 점으로 고를 수 있다. 운영 화면 미리 보기(RecapRehearsal)는 발표 화면처럼 ctl로 넘긴다
 export function Recap({ r, ctl = null }) {
   const viewer = useContext(ViewerCtx);
   const photos = useRecapPhotos();

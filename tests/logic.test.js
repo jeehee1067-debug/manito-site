@@ -4,7 +4,7 @@ import { assignManito, assignmentMemo, generateCodes } from "../src/lib/assign.j
 import { angelQueue, needyReceivers, matchAngels, angelQueueStatus } from "../src/lib/angels.js";
 import { pickBestReview, rankReviews, reviewLikes, missionLikes, cardLevel, cardCost, computeTickets, weightedDraw, partStandings, weeklyPartBoard, seededDraw, seededTop, resolvePrizes, drawOnline, verifyOnline, PRIZE_ORDER, PAPER_TIERS, ONLINE_PRIZE, noticedWeeks } from "../src/lib/scoring.js";
 import { pairChain, buildSlides, revealedUpTo, stageInfo, stageLabel, onlineShown, PROGRAM } from "../src/lib/reveal.js";
-import { recapStats } from "../src/lib/recap.js";
+import { RECAP_CUES, recapCue, recapScreenStats, recapStats } from "../src/lib/recap.js";
 import { readFileSync } from "node:fs";
 import { seededRandom } from "../src/lib/random.js";
 import { parseRosterLine, rosterSummary, summaryToList, sameSummary } from "../src/lib/roster.js";
@@ -2419,6 +2419,32 @@ test("결산 영상 숫자(recap): 주차별 완료율·고른 카드·오간 �
   assert.deepEqual(x.faces, ["A", "B", "C"]);
   // 숫자와 카드 이름, 캐릭터용 pid만 담는다(이름·짝 없음)
   assert.deepEqual(Object.keys(x).sort(), ["chars", "cost", "faces", "guesses", "how", "levels", "messages", "notes", "popular", "praise", "toManito", "weeks"]);
+});
+
+test("결산 영상 미리 보기 숫자(recapScreenStats): 집계와 같은 칸, 가린 글·무효 글·확인 전 수호천사 미션은 빼고", () => {
+  const people = [{ pid: "A", joined: true }, { pid: "B", joined: true }, { pid: "C", joined: true, dropout: true }, { pid: "D", joined: false }];
+  const missions = { A: { done: { 1: true }, choices: { 1: { level: "easy", cardId: "e1", text: "x" } } } };
+  const s = recapScreenStats({
+    people, missions, deliveries: { a: { kind: "mission", message: "안녕" } }, toManito: { t: {} }, midGuesses: {}, handover: [],
+    feed: { f1: { likes: 3 }, f2: { likes: 2, hidden: true }, f3: { likes: 5, voided: true }, f4: {} },
+    angelGifts: { g1: { receiverPid: "B", k: 1, confirmed: true }, g2: { receiverPid: "B", k: 2 } },
+  });
+  assert.deepEqual(Object.keys(s).sort(), ["angelMissions", "likes", "people", "recap", "reviews"]);
+  assert.deepEqual([s.people, s.reviews, s.likes, s.angelMissions], [2, 2, 3, 1]);
+  assert.deepEqual(s.recap, recapStats({ people, missions, deliveries: { a: { kind: "mission", message: "안녕" } }, toManito: { t: {} }, midGuesses: {}, handover: [] }));
+});
+
+test("결산 영상 멘트(recapCue): 화면마다 한 줄, 첫 사진·그 뒤 사진, 맺음말은 다음 식순으로, 숫자·모르는 화면 없음", () => {
+  const frames = ["open", "people", "weeks", "missions", "popular", "words", "feed", "guess", "photo0", "photo1", "grid", "outro"];
+  for (let k = 0; k < frames.length; k++) assert.ok(recapCue(frames, k).length > 0, `${frames[k]} 화면의 멘트`);
+  assert.equal(recapCue(frames, 8), RECAP_CUES.photoFirst);
+  assert.equal(recapCue(frames, 9), RECAP_CUES.photo);
+  assert.match(recapCue(frames, 0), /정체 공개 전에/);
+  assert.match(recapCue(frames, 11), /마니또 정체 공개/);
+  assert.equal(recapCue(["open", "zzz"], 1), "");
+  assert.equal(recapCue([], 3), "");
+  // 숫자는 화면에 나온다 — 멘트에는 집계 때 달라질 수 있는 숫자를 넣지 않는다("3주"와 "1, 2, 3위"만)
+  for (const t of Object.values(RECAP_CUES)) assert.ok(!/\d/.test(t.replace(/3주|1, 2, 3위/g, "")), t);
 });
 
 test("6등 한 명씩 공개: 참여자 화면은 발표 화면이 남긴 수만큼만, 그 장면이 아니거나 숫자가 없으면 모두", () => {

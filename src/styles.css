@@ -823,6 +823,9 @@ ul.plain.redeem-status li { flex: 0 0 auto; width: auto; margin: 0; }
 .recap-nav button.is-done { background: rgba(242, 201, 76, 0.45); }
 .recap-nav button:disabled { cursor: default; opacity: 1; }
 .pres-recap-n { color: var(--st-gold); }
+/* 결산 영상을 넘기는 기기(발표 화면·미리 보기)에만 보이는 멘트 한 줄. 따라 보는 휴대폰에는 없다 */
+.pres-cue { position: relative; z-index: 2; margin: 0; padding: 6px 14px; text-align: center; font-size: 14px; line-height: 1.35; color: var(--st-gold-2); background: rgba(0, 0, 0, 0.5); border-top: 1px dashed rgba(242, 201, 76, 0.35); }
+@media (pointer: coarse) { .pres-cue { font-size: 16px; padding: 8px 14px; } }
 .recap-nav button.is-on { background: var(--st-gold); width: 28px; border-radius: 999px; }
 
 @keyframes scroll-up { 0%, 6% { transform: translateY(0); } 94%, 100% { transform: translateY(var(--wall-shift, -60%)); } }
