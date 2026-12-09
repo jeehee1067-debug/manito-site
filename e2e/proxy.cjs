@@ -3,6 +3,7 @@
 //  - 처음 운영자가 대신 인증하면(이름을 적어야 버튼이 켜짐) meta/proxyRedeem에 기록되고 짝 현황에 "인증됨 (운영자가 대신)"
 //  - 집계: 마니또의 미션 인정, 카드 추가분은 "카드와 같았어요"를 체크한 것만, 대상의 인증 입력 응모권은 체크한 것만
 //  - 취소하고 다시 집계하면 원래대로
+//  - 수호천사 미션 대신 확인하기(같은 파일의 withProxyAngel): 수호천사가 알렸는데 대상이 표시하지 않은 미션을 대신 확인 → 수호천사 응모권, 취소하면 원래대로
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -53,6 +54,14 @@ const SHOTS = process.env.PROXY_SHOTS || path.join(__dirname, "shots", "proxy");
   await H.tab(admin, "운영");
   assert.equal(await H.panel(admin, "인증 대신 하기 (자리에 없는 대상)").count(), 0, "미션 진행 단계에는 패널이 없다");
   await advance("최종 지목");
+  assert.equal(await H.panel(admin, "수호천사 미션 대신 확인하기").count(), 0, "표시 안 한 수호천사 미션이 없으면 패널이 없다");
+
+  // 수호천사 준비 자료(화면으로 만들려면 주차를 넘겨야 해서 에뮬레이터에 직접 넣는다): 마바가 아무것도 안 해서 마바의 대상에게 수호천사가 연결됐고,
+  // 수호천사가 미션 1번을 알렸는데 대상은 "받았다"고 표시하지 않았다
+  const angelTo = target["마바"];
+  const ANGEL = NAMES.find((n) => n !== "마바" && n !== angelTo);
+  await H.writeDoc(`angels/${pidOf[angelTo]}`, { angelPid: pidOf[ANGEL], at: new Date() });
+  await H.writeDoc(`angelGifts/${pidOf[angelTo]}_1`, { receiverPid: pidOf[angelTo], k: 1, text: "책상에 귤 두 개 두기", message: "마니또 대신 제가 챙길게요!", createdAt: new Date() });
 
   step("운영 화면: 완료 알림은 왔는데 인증이 없는 미션 2건(대상 이름만) → 가나의 대상 것을 카드와 같다고 대신 인증");
   const panel = H.panel(admin, "인증 대신 하기 (자리에 없는 대상)");
@@ -93,6 +102,36 @@ const SHOTS = process.env.PROXY_SHOTS || path.join(__dirname, "shots", "proxy");
   await panel.locator("li", { hasText: `${td} · 1주차` }).getByText(/카드 확인 없음 · 대상 응모권 인정 · 집계에 반영/).waitFor();
   await panel.screenshot({ path: path.join(SHOTS, "02-list.png") });
 
+  step("수호천사 미션 대신 확인하기: 대상이 표시 안 한 미션 1건 → 이름을 적어 대신 확인(대상 응모권 없음) → 미션 문서는 그대로");
+  const ap = H.panel(admin, "수호천사 미션 대신 확인하기");
+  await ap.waitFor();
+  {
+    assert.deepEqual((await ap.locator("select option").allInnerTexts()).slice(1), [`${angelTo} · 수호천사 미션 1번`]);
+    await ap.locator("select").selectOption({ label: `${angelTo} · 수호천사 미션 1번` });
+    await ap.getByText("책상에 귤 두 개 두기").waitFor();
+    const ab = ap.getByRole("button", { name: "대신 확인하기" });
+    assert.ok(await ab.isDisabled(), "이름을 적기 전에는 꺼져 있다");
+    await ap.getByPlaceholder(`확인: "${angelTo}" 입력`).fill(angelTo);
+    await ap.screenshot({ path: path.join(SHOTS, "03-angel-pick.png") });
+    await ab.click();
+    await ap.getByText(`${angelTo} · 수호천사 미션 1번을(를) 대신 확인했어요. 집계할 때 반영돼요.`).waitFor();
+    assert.ok(dialogs.some((x) => x.includes(`${angelTo}님 대신 "받았다"고 확인할까요?`) && x.includes(`수호천사 ${ANGEL}님에게 수호천사 응모권 +1장`) && x.includes("인증 입력 응모권은 인정하지 않아요")), "확인창에 무엇이 반영되는지");
+    await ap.getByText("대신 확인한 수호천사 미션 1건").waitFor();
+    await ap.locator("li", { hasText: `${angelTo} · 수호천사 미션 1번` }).getByText(/대상 응모권 없음 · 집계에 반영/).waitFor();
+    assert.equal((await ap.locator("select option").allInnerTexts()).length, 1, "대신 확인한 미션은 목록에서 빠진다");
+    const items = (await H.readDoc("meta/proxyAngel")).items;
+    assert.deepEqual(Object.keys(items), [`${pidOf[angelTo]}_1`]);
+    assert.deepEqual([items[`${pidOf[angelTo]}_1`].receiverPid, items[`${pidOf[angelTo]}_1`].k, items[`${pidOf[angelTo]}_1`].entry], [pidOf[angelTo], 1, false]);
+    assert.equal((await H.readDoc(`angelGifts/${pidOf[angelTo]}_1`)).confirmed, undefined, "수호천사 미션 문서는 고치지 않는다");
+    // 운영 화면 수호천사 패널에도 "운영자가 대신 확인"
+    const angelsPanel = admin.locator("section.panel:visible", { has: admin.locator("h2.panel-title", { hasText: /^수호천사 \(/ }) });
+    await angelsPanel.getByText("1번: 책상에 귤 두 개 두기 — \"마니또 대신 제가 챙길게요!\" (운영자가 대신 확인)").waitFor();
+    await angelsPanel.getByText("미션 1건, 확인 1건").waitFor();
+    await ap.screenshot({ path: path.join(SHOTS, "04-angel-list.png") });
+    // 수호천사 본인 화면에는 표시되지 않는다
+    console.log(`  ${angelTo}의 수호천사 미션 1번을 대신 확인(수호천사 ${ANGEL}) → meta/proxyAngel 1건, 미션 문서는 그대로, 수호천사 패널 "운영자가 대신 확인"`);
+  }
+
   step("짝 현황: 두 미션이 '인증됨 (운영자가 대신)'");
   {
     const pairs = H.panel(admin, "짝 현황");
@@ -115,6 +154,13 @@ const SHOTS = process.env.PROXY_SHOTS || path.join(__dirname, "shots", "proxy");
     assert.equal(t[pidOf[tg]].entries, 0, `${tg}: 인증 입력 응모권 없음(체크 안 함)`);
     assert.equal(t[pidOf[td]].entries, 1, `${td}: 인증 입력 응모권 1(체크함)`);
     console.log(`  집계: 가나 미션 1·카드 2 / 다라 미션 1·카드 0 / ${tg} 입력 0 / ${td} 입력 1`);
+    // 수호천사: 대신 확인한 미션 1건 → 수호천사 응모권 1, 발표 화면 "숨은 수호천사"·결산 숫자에도
+    const res = await H.readDoc("results/public");
+    assert.equal(t[pidOf[ANGEL]].angel, 1, `${ANGEL}: 수호천사 응모권 1`);
+    for (const n of NAMES.filter((x) => x !== ANGEL)) assert.equal(t[pidOf[n]].angel, 0, `${n}: 수호천사 응모권 없음`);
+    assert.deepEqual(res.angels.map((x) => [x.angelPid, x.done]), [[pidOf[ANGEL], 1]]);
+    assert.equal(res.stats.angelMissions, 1);
+    console.log(`  집계: ${ANGEL} 수호천사 응모권 1, 숨은 수호천사 1명(미션 1건), 결산 숫자 1`);
   }
   await admin.getByRole("button", { name: "검산(다시 계산해 비교)" }).click();
   await admin.getByText("검산: 저장된 응모권이 지금 자료로 다시 계산한 값과 모두 같아요.").waitFor();
@@ -132,6 +178,22 @@ const SHOTS = process.env.PROXY_SHOTS || path.join(__dirname, "shots", "proxy");
     assert.deepEqual([t[pidOf["가나"]].mission, t[pidOf["가나"]].card], [0, 0], "취소한 미션은 다시 인증 전으로");
     assert.equal(t[pidOf["다라"]].mission, 1, "다른 대신 인증은 그대로");
     console.log("  취소 → 검산 '달라요' → 다시 집계: 가나 미션 0·카드 0, 다라 그대로");
+  }
+
+  step("수호천사 미션 대신 확인 취소 → 다시 집계하면 수호천사 응모권이 빠진다");
+  await ap.locator("li", { hasText: `${angelTo} · 수호천사 미션 1번` }).getByRole("button", { name: "취소" }).click();
+  await ap.getByText(/대신 확인한 것을 취소했어요\. 이미 집계했으면 "다시 집계"를 눌러야 반영돼요\./).waitFor();
+  assert.deepEqual((await ap.locator("select option").allInnerTexts()).slice(1), [`${angelTo} · 수호천사 미션 1번`], "취소하면 다시 고를 수 있다");
+  await admin.getByRole("button", { name: "검산(다시 계산해 비교)" }).click();
+  await admin.getByText(/검산: \d+명이 달라요/).waitFor();
+  await admin.getByRole("button", { name: "다시 집계" }).click();
+  for (let k = 0; k < 50 && (await H.readDoc("results/public")).ticketDetail[pidOf[ANGEL]].angel !== 0; k++) await admin.waitForTimeout(200);
+  {
+    const res = await H.readDoc("results/public");
+    assert.equal(res.ticketDetail[pidOf[ANGEL]].angel, 0);
+    assert.deepEqual(res.angels || [], []);
+    assert.equal(res.stats.angelMissions, 0);
+    console.log(`  취소 → 검산 '달라요' → 다시 집계: ${ANGEL} 수호천사 응모권 0, 숨은 수호천사 없음`);
   }
 
   console.log("콘솔 오류·경고", errs.length, "건"); errs.slice(0, 5).forEach((e) => console.log("  ", e));

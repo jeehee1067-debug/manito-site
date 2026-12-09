@@ -146,7 +146,8 @@ export function computeTickets({ people, assignments, giverCodes, redemptions, m
   for (const g of angelGifts) {
     const angel = angels[g.receiverPid];
     if (!g.confirmed || !angel) continue;
-    entries[g.receiverPid] = (entries[g.receiverPid] || 0) + 1;
+    // noEntry: 운영자가 대신 확인한 수호천사 미션 중 "대상의 인증 입력 응모권은 인정하지 않음"으로 적은 것(lib/proxyRedeem.js withProxyAngel)
+    if (!g.noEntry) entries[g.receiverPid] = (entries[g.receiverPid] || 0) + 1;
     angelCount[angel] = (angelCount[angel] || 0) + 1;
   }
   for (const [pid, n] of Object.entries(angelCount)) {

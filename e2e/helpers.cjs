@@ -94,6 +94,12 @@ const FS = `http://127.0.0.1:8080/v1/projects/${P}/databases/(default)/documents
 const fsVal = (v) => ("stringValue" in v ? v.stringValue : "integerValue" in v ? Number(v.integerValue) : "doubleValue" in v ? v.doubleValue : "booleanValue" in v ? v.booleanValue
   : "nullValue" in v ? null : "arrayValue" in v ? (v.arrayValue.values || []).map(fsVal) : "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, fsVal(x)])) : v.timestampValue ?? null);
 const readDoc = async (path) => { const d = await (await fetch(`${FS}/${path}`, { headers: { Authorization: "Bearer owner" } })).json(); return Object.fromEntries(Object.entries(d.fields || {}).map(([k, v]) => [k, fsVal(v)])); };
+// 에뮬레이터에 직접 쓰기(관리자 권한, 보안 규칙을 거치지 않는다 — 화면으로 만들기 번거로운 준비 자료에만 쓴다). 글자·정수·참거짓·Date만
+const toFs = (v) => (v instanceof Date ? { timestampValue: v.toISOString() } : typeof v === "boolean" ? { booleanValue: v } : typeof v === "number" ? { integerValue: String(v) } : { stringValue: String(v) });
+const writeDoc = async (path, data) => {
+  const r = await fetch(`${FS}/${path}`, { method: "PATCH", headers: { Authorization: "Bearer owner", "Content-Type": "application/json" }, body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toFs(v)])) }) });
+  if (!r.ok) throw new Error(`writeDoc ${path}: ${r.status}`);
+};
 // 수상자 계산에 들어가는 값(results/public에서)
 const prizeInput = async () => { const r = await readDoc("results/public"); return { tickets: r.tickets || {}, tieBreak: r.tieBreak || {}, reviews: r.reviewRank || [], draws: r.draws || {} }; };
 
@@ -178,4 +184,4 @@ async function pickCard(slot, level, nth = 0) {
   await slot.locator(`.dealt .card.level-${level}`).nth(nth).click();
   await slot.locator(".chosen").waitFor();
 }
-module.exports = { finishOnline, verifyMailCount, pickCard, readTarget, showSecrets, BASE, P, panel, tab, reset, maker, setupAdmin, inviteCodes, signup, fillProfile, answersFor, readDoc, prizeInput, verifyMail, runAwards };
+module.exports = { finishOnline, verifyMailCount, pickCard, readTarget, showSecrets, BASE, P, panel, tab, reset, maker, setupAdmin, inviteCodes, signup, fillProfile, answersFor, readDoc, writeDoc, prizeInput, verifyMail, runAwards };

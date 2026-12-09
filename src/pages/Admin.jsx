@@ -29,7 +29,7 @@ import { handoverItems } from "../lib/handover.js";
 import { saveFile } from "../lib/saveFile.js";
 import ResultSheet from "./ResultSheet.jsx";
 import { DELETE as HO_DELETE, planHandover, planUndo } from "../lib/handoverPlan.js";
-import { proxyCandidates, proxyItems, proxyState, withProxy } from "../lib/proxyRedeem.js";
+import { proxyAngelCandidates, proxyAngelItems, proxyAngelState, proxyCandidates, proxyItems, proxyState, withProxy, withProxyAngel } from "../lib/proxyRedeem.js";
 import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateNoteCandidates, lateLabel, lateState, lateUntilProblem } from "../lib/late.js";
 
 // Firestore 배치는 500건 제한이라 나눠서 커밋한다.
@@ -109,6 +109,13 @@ function useHandover() {
 function useProxy() {
   const [items, setItems] = useState(null);
   useEffect(() => onSnapshot(doc(db, "meta", "proxyRedeem"), (s) => setItems(proxyItems(s.exists() ? s.data() : null)), () => setItems({})), []);
+  return items;
+}
+
+// 운영자가 대신 확인한 수호천사 미션 기록(meta/proxyAngel, lib/proxyRedeem.js). 불러오기 전에는 null, 없으면 {}.
+function useProxyAngel() {
+  const [items, setItems] = useState(null);
+  useEffect(() => onSnapshot(doc(db, "meta", "proxyAngel"), (s) => setItems(proxyAngelItems(s.exists() ? s.data() : null)), () => setItems({})), []);
   return items;
 }
 
@@ -347,6 +354,7 @@ function AdminFull() {
       {phase === PHASE.RUNNING && <SlotReset />}
       {phase === PHASE.GUESSING && <LateOpen />}
       {phase >= PHASE.GUESSING && phase <= PHASE.SCORING && <ProxyRedeem />}
+      {phase >= PHASE.GUESSING && phase <= PHASE.SCORING && <ProxyAngel />}
       {phase >= PHASE.RUNNING && <CardPicks />}
       {phase >= PHASE.RUNNING && <GoldDraw />}
       {phase >= PHASE.RUNNING && <MidGuesses />}
@@ -1421,7 +1429,10 @@ function Angels() {
   const roster = useFullRoster();
   const volunteers = useColl("angelVolunteers");
   const angels = useColl("angels");
-  const gifts = useColl("angelGifts");
+  const ownGifts = useColl("angelGifts");
+  const proxyAngel = useProxyAngel();
+  // 운영자가 대신 확인한 수호천사 미션도 확인으로 본다(집계 calcAll과 같은 기준)
+  const gifts = ownGifts && proxyAngel ? withProxyAngel(ownGifts, proxyAngel) : null;
   const [skips, setSkips] = useState(null); // 운영자가 "다음 순번으로" 넘긴 짝 { 받는사람: [지원자] }
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -1503,7 +1514,7 @@ function Angels() {
             return (
               <li key={r} className="row-item">
                 <span>{nameOf(r)} ← 수호천사 {nameOf(a.angelPid)} <span className="small muted">({orderOf[a.angelPid] ? `지원 ${orderOf[a.angelPid]}번째` : "지금은 지원 취소·제외 상태"}{samePart(r, a.angelPid) ? ", 같은 파트" : ""}, {stampText(a.at)} 연결)</span> · 미션 {g.length}건, 확인 {g.filter((x) => x.counted).length}건</span>
-                {g.map((x) => <p key={x.k} className="small">{x.k}번: {x.text}{x.message ? ` — "${x.message}"` : ""}{x.counted ? ` (대상이 받았다고 표시 · 답장: ${x.review})` : " (대상이 아직 표시 안 함)"}</p>)}
+                {g.map((x) => <p key={x.k} className="small">{x.k}번: {x.text}{x.message ? ` — "${x.message}"` : ""}{x.proxy ? " (운영자가 대신 확인)" : x.counted ? ` (대상이 받았다고 표시 · 답장: ${x.review})` : " (대상이 아직 표시 안 함)"}</p>)}
                 {running && g.length === 0 && <button className="text-btn" disabled={busy} onClick={() => passOn(r, a.angelPid)}>연결 풀고 다음 순번으로</button>}
               </li>
             );
@@ -2084,6 +2095,113 @@ function SlotReset() {
             ))}
           </ul>
         </details>
+      )}
+    </Panel>
+  );
+}
+
+// 수호천사 미션 대신 확인하기(사용자가 정함, 12/9 — lib/proxyRedeem.js withProxyAngel).
+// 수호천사가 알린 미션을 대상이 "받았다"고 표시하지 않은 것을 처음 운영자가 대신 확인한 것으로 적는다(meta/proxyAngel, 운영자만 읽고 씀).
+// 미션 문서는 고치지 않는다(보안 규칙상 확인은 대상 본인만) — 집계·검산·결산 숫자·수호천사 패널이 이 기록을 확인으로 읽는다.
+function ProxyAngel() {
+  const { config, nameOf, user } = useApp();
+  const isOwner = useIsOwner();
+  const angels = useColl("angels");
+  const gifts = useColl("angelGifts");
+  const proxy = useProxyAngel();
+  const [pick, setPick] = useState("");
+  const [entry, setEntry] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  if (!isOwner || !angels || !gifts || !proxy) return null;
+  const list = Object.entries(proxy).sort((a, b) => a[1].at - b[1].at);
+  // 대신 확인한 것은 고를 목록에서 뺀다
+  const candidates = proxyAngelCandidates(gifts, angels).filter((x) => !proxy[x.id]);
+  if (candidates.length === 0 && list.length === 0) return null;
+  const label = (x) => `${nameOf(x.receiverPid)} · 수호천사 미션 ${x.k}번`;
+  const cur = candidates.find((x) => x.id === pick) || null;
+  const name = cur ? nameOf(cur.receiverPid) : "";
+  const ref = doc(db, "meta", "proxyAngel");
+  const scored = config.phase === PHASE.SCORING;
+
+  async function save() {
+    if (!cur) return;
+    if (typed.trim() !== name) { setMsg(`확인을 위해 이름 "${name}"을(를) 그대로 적어 주세요.`); return; }
+    const lines = [
+      `· 수호천사 ${nameOf(cur.angelPid)}님에게 수호천사 응모권 +${R.angelPerMission}장(최대 ${R.maxAngel * R.angelPerMission}장)이 붙어요.`,
+      entry ? `· ${name}님에게도 인증 입력 응모권 +${R.perReceiverEntry}장을 인정해요(합쳐서 최대 ${R.maxReceiverEntries}장).` : `· ${name}님의 인증 입력 응모권은 인정하지 않아요.`,
+      "· 두 사람의 화면에는 표시되지 않아요(수호천사 화면에는 \"확인 기다리는 중\"으로 남아요).",
+    ];
+    if (!window.confirm(`${label(cur)}을(를) ${name}님 대신 "받았다"고 확인할까요?\n\n${lines.join("\n")}`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await setDoc(ref, { items: { [cur.id]: { receiverPid: cur.receiverPid, k: cur.k, entry, at: Date.now(), by: user.uid } } }, { merge: true });
+      setMsg(`${label(cur)}을(를) 대신 확인했어요.${scored ? " 이미 집계했으면 아래 \"다시 집계\"를 눌러야 반영돼요." : " 집계할 때 반영돼요."}`);
+      setPick(""); setTyped(""); setEntry(false);
+    } catch {
+      setMsg("저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(id, x) {
+    if (!window.confirm(`${label(x)}을(를) 대신 확인한 것을 취소할까요? (이 미션은 다시 확인 전 상태로 집계돼요.)`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await updateDoc(ref, { [`items.${id}`]: deleteField() });
+      setMsg(`${label(x)}을(를) 대신 확인한 것을 취소했어요.${scored ? " 이미 집계했으면 \"다시 집계\"를 눌러야 반영돼요." : ""}`);
+    } catch {
+      setMsg("취소하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const STATE = { used: "집계에 반영", own: "대상이 직접 확인함 (직접 한 확인으로 집계 — 이 기록은 쓰이지 않아요)", stale: "그 미션 기록이 없어 쓰이지 않아요" };
+  return (
+    <Panel title="수호천사 미션 대신 확인하기">
+      <p className="small">
+        수호천사가 보냈다고 알렸는데 대상이 <b>"받았다"고 표시하지 않은 수호천사 미션</b>을 처음 운영자가 대신 확인해요. 대신 확인한 미션은
+        대상이 직접 표시한 것과 같게 집계돼요(수호천사 응모권 +{R.angelPerMission}장, 발표 화면 "숨은 수호천사"와 결산 숫자에도).
+        <b> 실제로 전달된 것을 확인한 미션에만 쓰세요.</b>
+      </p>
+      <ul className="plain small">
+        <li>· <b>대상의 인증 입력 응모권</b>(+{R.perReceiverEntry}장)은 따로 체크했을 때만 인정해요(체크하지 않으면 수호천사 쪽만 반영).</li>
+        <li>· 수호천사·대상의 화면에는 표시되지 않아요(수호천사 화면에는 "확인 기다리는 중"으로 남아요 — 필요하면 직접 알려 주세요).</li>
+        <li>· 최종 지목이 끝나기 전에는 대상이 추리 보드 "수호천사가 보낸 것"에서 직접 표시할 수도 있어요. 직접 표시하면 그것이 먼저예요. {scored ? <b>집계한 뒤에 바꿨으면 "다시 집계"를 눌러야 반영돼요.</b> : "집계할 때 반영돼요."}</li>
+      </ul>
+      <label className="stack">
+        <span className="panel-label">수호천사가 알렸는데 대상이 표시하지 않은 미션</span>
+        <select className="pk-input" value={pick} onChange={(e) => { setPick(e.target.value); setTyped(""); setEntry(false); setMsg(""); }} aria-label="대신 확인할 수호천사 미션">
+          <option value="">미션 고르기 ({candidates.length}건)</option>
+          {candidates.map((x) => <option key={x.id} value={x.id}>{label(x)}</option>)}
+        </select>
+      </label>
+      {cur && (
+        <div className="stack tight">
+          <p className="small">수호천사 <b>{nameOf(cur.angelPid)}</b>님이 알린 미션: <b>{cur.text || "-"}</b></p>
+          <label className="check"><input type="checkbox" checked={entry} onChange={(e) => setEntry(e.target.checked)} /> {name}님에게도 인증 입력 응모권 +{R.perReceiverEntry}장 인정</label>
+          <div className="inline">
+            <input className="pk-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`확인: "${name}" 입력`} aria-label="대신 확인할 대상 이름 확인" />
+            <button type="button" className="pk-btn sm" disabled={busy || typed.trim() !== name} onClick={save}>대신 확인하기</button>
+          </div>
+        </div>
+      )}
+      {msg && <p className="note small" role="status">{msg}</p>}
+      {list.length > 0 && (
+        <>
+          <p className="panel-label">대신 확인한 수호천사 미션 {list.length}건</p>
+          <ul className="plain small">
+            {list.map(([id, x]) => (
+              <li key={id}>
+                <b>{label(x)}</b> · {x.entry ? "대상 응모권 인정" : "대상 응모권 없음"} · {STATE[proxyAngelState(id, gifts)]}{" "}
+                <button type="button" className="text-btn" disabled={busy} onClick={() => cancel(id, x)}>취소</button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </Panel>
   );
@@ -2878,13 +2996,15 @@ function CodeCheck() {
 // 응모권 계산에 필요한 자료를 모두 읽어 계산한다. 집계하기와 검산이 같이 쓴다.
 // awards = false(검산): 응모권만 다시 계산한다(3등·2등 동점 기준에 쓰는 공감 문서는 읽지 않는다)
 async function calcAll(roster, assignVer, { awards = true } = {}) {
-  const [assignments, giverCodes, ownRedemptions, missions, guesses, deliveries, verdicts, clues, midGuesses, toManito, feed, angels, angelGifts, angelVolunteers] = await Promise.all(
+  const [assignments, giverCodes, ownRedemptions, missions, guesses, deliveries, verdicts, clues, midGuesses, toManito, feed, angels, ownAngelGifts, angelVolunteers] = await Promise.all(
     ["assignments", "giverCodes", "redemptions", "giverMissions", "guesses", "deliveries", "verdicts", "clues", "midGuesses", "toManito", "feed", "angels", "angelGifts", "angelVolunteers"]
       .map((n) => readAll(n).catch(() => ({}))) // 새 기능 컬렉션(중간 추측·한마디)이 비어 있거나 예전 규칙이어도 집계는 되게
   );
   // 운영자가 대신 인증한 것(meta/proxyRedeem, lib/proxyRedeem.js)을 인증 문서처럼 더한다. 대상이 직접 한 인증이 있으면 그것이 먼저다
   const proxy = proxyItems(await getDoc(doc(db, "meta", "proxyRedeem")).then((s) => (s.exists() ? s.data() : null)).catch(() => null));
   const redemptions = withProxy(ownRedemptions, proxy);
+  // 운영자가 대신 확인한 수호천사 미션(meta/proxyAngel)도 확인으로 본다. 대상이 직접 확인한 것은 그대로다
+  const angelGifts = withProxyAngel(ownAngelGifts, proxyAngelItems(await getDoc(doc(db, "meta", "proxyAngel")).then((s) => (s.exists() ? s.data() : null)).catch(() => null)));
   const people = roster.map((r) => ({
     pid: r.pid, part: (r.part || "").trim() || null,
     disqualified: Boolean(r.disqualified), joined: Boolean(r.uid), dropout: Boolean(r.dropout),
@@ -2906,8 +3026,8 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     cluesDone: cluesDoneSet(assignments, clues, assignVer ?? 0),
     // 수호천사: 연결(받는 사람 → 수호천사)과 수호천사 미션(받는 사람이 확인한 것만 센다)
     angels: Object.fromEntries(Object.entries(angels).map(([r, a]) => [r, a.angelPid])),
-    // 확인은 대상이 미션마다 직접 표시한 것만(angels.js angelGiftStatus)
-    angelGifts: angelGiftStatus(Object.values(angelGifts)).map((g) => ({ receiverPid: g.receiverPid, k: g.k, confirmed: g.counted })),
+    // 확인은 대상이 미션마다 직접 표시한 것(angels.js angelGiftStatus)과 운영자가 대신 확인한 것(noEntry = 대상의 인증 입력은 세지 않음)
+    angelGifts: angelGiftStatus(Object.values(angelGifts)).map((g) => ({ receiverPid: g.receiverPid, k: g.k, confirmed: g.counted, ...(g.noEntry ? { noEntry: true } : {}) })),
   });
   // 송년회 발표용 자료(응모권과 무관)
   const finalGuess = Object.fromEntries(Object.entries(guesses).map(([r, g]) => [r, g.guessPid]));
@@ -3119,10 +3239,12 @@ const EMPTY_PHOTO = { date: "", title: "", caption: "", review: "" };
 // 미션·완료 알림·한마디·주차별 추측·피드·수호천사 미션을 문서 수만큼 읽으므로 누를 때만 읽고 PREVIEW_TTL 동안은 읽어 둔 숫자를 쓴다
 const PREVIEW_TTL = 10 * 60 * 1000;
 async function recapPreviewStats(roster) {
-  const [missions, deliveries, toManito, midGuesses, feed, angelGifts] = await Promise.all(
+  const [missions, deliveries, toManito, midGuesses, feed, ownAngelGifts] = await Promise.all(
     ["giverMissions", "deliveries", "toManito", "midGuesses", "feed", "angelGifts"].map((n) => readAll(n).catch(() => ({})))
   );
   const handover = handoverItems(await getDoc(doc(db, "meta", "handover")).then((s) => (s.exists() ? s.data() : null)).catch(() => null));
+  // 운영자가 대신 확인한 수호천사 미션도 집계와 같게 센다
+  const angelGifts = withProxyAngel(ownAngelGifts, proxyAngelItems(await getDoc(doc(db, "meta", "proxyAngel")).then((s) => (s.exists() ? s.data() : null)).catch(() => null)));
   const people = roster.map((r) => ({ pid: r.pid, joined: Boolean(r.uid), dropout: Boolean(r.dropout) }));
   return recapScreenStats({ people, missions, deliveries, toManito, midGuesses, handover, feed, angelGifts });
 }
