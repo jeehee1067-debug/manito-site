@@ -1178,12 +1178,13 @@ function Accounts() {
 function GuessStatus() {
   const roster = useFullRoster() || [];
   const guesses = useColl("guesses") || {};
-  const rows = [...roster].filter((r) => r.uid).sort(byPartThenName);
+  // 중도 이탈로 표시한 사람은 최종 지목을 하지 않아도 된다(사용자가 정함, 12/9) — 안 한 사람 수·목록에서 뺀다(재촉 메일과 같은 기준)
+  const rows = [...roster].filter((r) => r.uid && !r.dropout).sort(byPartThenName);
   const did = (pid) => Boolean(guesses[pid]?.guessPid);
   const notYet = rows.filter((r) => !did(r.pid));
   return (
     <Panel title={`최종 지목 중 (안 한 사람 ${notYet.length}명)`}>
-      <p className="small">누구를 지목했는지와 정답 여부는 아래 "짝 현황" 표에서 볼 수 있어요. 지목을 안 하면 그 사람의 마니또가 은신 응모권 2장을 받아요(미션이 1건 이상 인증되고 단서 6칸을 다 낸 마니또만).</p>
+      <p className="small">누구를 지목했는지와 정답 여부는 아래 "짝 현황" 표에서 볼 수 있어요. 지목을 안 하면 그 사람의 마니또가 은신 응모권 2장을 받아요(미션이 1건 이상 인증되고 단서 6칸을 다 낸 마니또만). 중도 이탈로 표시한 사람은 지목하지 않아도 돼서 여기서 빼요.</p>
       {notYet.length > 0 && <p className="note">아직 안 한 사람: {notYet.map((r) => r.name).join(", ")}</p>}
       <div className="table-wrap">
         <table className="pk-table">

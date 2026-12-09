@@ -304,6 +304,14 @@ const runFail = (...args) => { try { run(...args); return null; } catch (e) { re
     await board.getByRole("button", { name: "이 사람으로 지목" }).click();
     await board.getByText(`내 지목: ${X}`).waitFor();
     console.log(`  ${Z}: 마지막 단서 가파트 → 후보에 ${X} 포함, ${X}를 지목`);
+    // 운영 화면 "최종 지목 중": 중도 이탈로 표시한 사람은 안 한 사람 수·목록·표에 없다(지목하지 않아도 된다)
+    const gs = H.panel(admin, "최종 지목 중");
+    await gs.locator("tbody tr", { hasText: Z }).locator("td", { hasText: "O" }).waitFor();
+    const names = await gs.locator("tbody tr td:nth-child(2)").allInnerTexts();
+    assert.ok(names.includes(X) && names.includes(Z) && !names.includes(Y), `최종 지목 중 표: ${names}`);
+    assert.match(await gs.locator("h2").innerText(), new RegExp(`안 한 사람 ${names.length - 1}명`));
+    assert.ok(!(await gs.locator("p.note").innerText().catch(() => "")).includes(Y), "안 한 사람 목록에 빠진 사람이 없다");
+    console.log(`  운영 화면 최종 지목 중: 표 ${names.length}명(빠진 ${Y} 없음), 안 한 사람 ${names.length - 1}명`);
   }
 
   step("집계: 응모권은 주차마다 그 주차의 짝으로");
