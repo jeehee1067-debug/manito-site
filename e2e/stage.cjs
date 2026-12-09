@@ -211,14 +211,42 @@ const PARTS = ["가파트", "나파트", "다파트"];
     await photoPanel.getByText(`지금 사진 화면 ${PHOTOS}개, 모아 보기 ${THUMBS}장이 올라가 있어요.`).waitFor();
     fs.unlinkSync(more);
   }
+  // 영상 미리 보기: 집계와 같은 식으로 지금 자료의 숫자를 읽어 숫자 화면까지 보여 주고, 발표 때처럼 "다음"으로 넘긴다. 아래 줄에 멘트. 아무것도 쓰지 않는다
+  const stageBefore = JSON.stringify(await get("public/stage"));
   await photoPanel.getByRole("button", { name: "영상 미리 보기" }).click();
-  const preview = admin.locator(".presenter.is-viewer");
-  await preview.locator(".recap[data-frame=open]").waitFor();
-  await preview.locator(".recap-nav button").nth(1).click(); // 미리 보기에는 숫자 화면이 없어 열기 → 사진
-  await preview.locator(".recap[data-frame=photo0] .recap-photo-imgs img").waitFor();
-  await admin.screenshot({ path: path.join(SHOTS, "admin-recap-preview.png") });
+  const preview = admin.getByRole("dialog", { name: "결산 영상 미리 보기" });
+  await preview.locator(".recap[data-frame=open]").waitFor({ timeout: 15000 });
+  await preview.getByText("미리 보기 · 저장 안 함 · 숫자는").waitFor();
+  const cue = preview.locator("[data-testid=recap-cue]");
+  assert.match(await cue.innerText(), /정체 공개 전에/, "첫 화면의 멘트");
+  // 이 스크립트는 집계 결과를 직접 넣어서(미션 자료 없음) 미리 보기의 숫자 화면 수는 발표 때와 다르다. 숫자가 집계와 같은지는 flow.cjs가 확인한다
+  const previewFrames = await preview.locator(".recap-nav button").count();
+  assert.ok(previewFrames >= 3 + PHOTOS + 1, "미리 보기: 열기·숫자·맺음말 + 사진 화면 + 모아 보기");
+  await admin.waitForTimeout(4500);
+  assert.equal(await preview.locator(".recap").getAttribute("data-frame"), "open", "미리 보기도 저절로 넘어가지 않는다");
+  await preview.getByRole("button", { name: "다음 ▶" }).click();
+  await preview.locator(".recap[data-frame=people]").waitFor();
+  await preview.getByText(`결산 화면 2 / ${previewFrames}`).waitFor();
+  await admin.waitForTimeout(1500); // 숫자가 다 올라간 뒤
+  await admin.screenshot({ path: path.join(SHOTS, "admin-recap-preview-numbers.png") });
+  for (let j = 2; j < previewFrames; j++) {
+    await preview.getByRole("button", { name: "다음 ▶" }).click();
+    await preview.getByText(`결산 화면 ${j + 1} / ${previewFrames}`).waitFor();
+    const f = await preview.locator(".recap").getAttribute("data-frame");
+    if (f === "photo0") {
+      await preview.locator(".recap[data-frame=photo0] .recap-photo-imgs img").waitFor();
+      assert.match(await cue.innerText(), /이제 사진으로/, "첫 사진 화면의 멘트");
+      await admin.screenshot({ path: path.join(SHOTS, "admin-recap-preview.png") });
+    }
+  }
+  assert.equal(await preview.locator(".recap").getAttribute("data-frame"), "outro", "마지막은 맺음말");
+  assert.match(await cue.innerText(), /마니또 정체 공개/, "맺음말의 멘트는 다음 식순으로 잇는다");
+  assert.ok(await preview.getByRole("button", { name: "다음 ▶" }).isDisabled(), "마지막 화면에서는 더 넘기지 않는다");
+  const previewWords = await preview.innerText();
+  for (const n of NAMES) assert.ok(!previewWords.includes(n), "미리 보기에 이름이 없다");
   await preview.getByRole("button", { name: "닫기" }).click();
   await preview.waitFor({ state: "detached" });
+  assert.equal(JSON.stringify(await get("public/stage")), stageBefore, "미리 보기는 진행 표시(public/stage)를 쓰지 않는다");
   await admin.screenshot({ path: path.join(SHOTS, "admin-recap-panel.png"), fullPage: true });
   await H.tab(admin, "결과");
   await H.panel(admin, "발표 화면").getByRole("button", { name: "발표 화면 열기" }).click();
@@ -332,6 +360,8 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await pres.locator(".recap-nav button").nth(1).click();
   await pres.locator(".recap[data-frame=people]").waitFor();
   await live(phoneA).locator(".recap[data-frame=people]").waitFor({ timeout: 8000 });
+  assert.match(await pres.locator("[data-testid=recap-cue]").innerText(), /누군가의 마니또/, "발표 화면에도 멘트 줄");
+  assert.equal(await live(phoneA).locator("[data-testid=recap-cue]").count(), 0, "따라 보는 휴대폰에는 멘트가 없다");
   await pres.locator(".recap-nav button").nth(frames - 1).click();
   await live(phoneA).locator(".recap[data-frame=outro]").waitFor({ timeout: 8000 });
   assert.equal(await pres.locator(".recap[data-frame=outro]").count(), 1, "마지막은 맺음말");

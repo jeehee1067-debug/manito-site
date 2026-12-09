@@ -1156,8 +1156,42 @@ const step = (s) => console.log("▶", s);
     assert.deepEqual(fields(await readDoc("meta/reviewShow")).ids.length, SHARE_N);
     console.log(`  소개할 후기 고르기: 후보 ${await items.count()}편 중 ${SHARE_WHO}의 ${SHARE_N}편 저장("${SHARE.slice(0, 16)}…") → 발표 장면 1개`);
   }
+  // 결산 영상 미리 보기(집계 전에도 숫자 화면까지): 지금 자료를 읽어 집계와 같은 식으로 계산하고, 발표 때처럼 "다음"으로 넘긴다. 아래 줄에 멘트
+  const previewNums = {};
+  {
+    const pp = panel(admin, "결산 영상 사진");
+    await pp.getByRole("button", { name: "영상 미리 보기" }).click(); // 사진을 올리지 않았어도 누를 수 있다
+    const pv = admin.getByRole("dialog", { name: "결산 영상 미리 보기" });
+    await pv.locator(".recap[data-frame=open]").waitFor({ timeout: 15000 });
+    await pv.getByText("미리 보기 · 저장 안 함 · 숫자는").waitFor();
+    assert.match(await pv.getByTestId("recap-cue").innerText(), /정체 공개 전에/);
+    const total = await pv.locator(".recap-nav button").count();
+    for (let j = 1; j < total; j++) {
+      await pv.getByRole("button", { name: "다음 ▶" }).click();
+      await pv.getByText(`결산 화면 ${j + 1} / ${total}`).waitFor();
+      const f = await pv.locator(".recap").getAttribute("data-frame");
+      assert.ok((await pv.getByTestId("recap-cue").innerText()).length > 3, `${f} 화면의 멘트`);
+      if (["people", "missions", "words", "feed"].includes(f)) {
+        await admin.waitForTimeout(1500); // 숫자가 다 올라간 뒤
+        previewNums[f] = Number((await pv.locator(".recap .pres-big").first().innerText()).replace(/[^0-9]/g, ""));
+      }
+    }
+    assert.equal(await pv.locator(".recap").getAttribute("data-frame"), "outro");
+    assert.match(await pv.getByTestId("recap-cue").innerText(), /마니또 정체 공개/);
+    await admin.screenshot({ path: `${SHOT}recap-preview-before-tally.png` });
+    await pv.getByRole("button", { name: "닫기" }).click();
+    await pv.waitFor({ state: "detached" });
+    assert.equal((await readDoc("results/public")).fields, undefined, "미리 보기는 결과 문서를 만들지 않는다");
+  }
   await admin.getByRole("button", { name: "집계하기" }).click();
   await admin.getByText(/^응모권 상위/).waitFor();
+  {
+    // 미리 본 숫자 = 집계가 결과에 넣은 숫자(같은 식 recapScreenStats)
+    const st = fields(await readDoc("results/public")).stats;
+    const doneTotal = Object.values(st.recap.levels).reduce((a, b) => a + b, 0);
+    assert.deepEqual(previewNums, { people: st.people, missions: doneTotal, words: st.recap.messages, feed: st.reviews }, "집계 전 미리 보기의 숫자가 집계 결과와 같다");
+    console.log(`  결산 영상 미리 보기(집계 전): 함께한 사람 ${st.people}명 · 완료한 미션 ${doneTotal}개 · 보낸 글 ${st.recap.messages}통 · 후기 ${st.reviews}개 — 집계 결과와 같음, 화면마다 멘트`);
+  }
   const scoreText = (await panel(admin, "집계").locator("ul.plain").first().innerText()).replace(/\n/g, " / ");
   {
     // 집계가 고른 후기를 결과에 옮긴다: 글·주차·공감 수·쓴 사람(코드·글 번호 없음). 같은 사람의 후기는 한 장면

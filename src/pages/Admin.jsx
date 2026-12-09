@@ -12,12 +12,11 @@ import { SLOT_STATUS_LABEL, assignmentHealth, cardPicks, clueAnswers, codeProble
 import { assignManito, assignmentMemo, generateCodes, makeInviteCode, previewAssignments } from "../lib/assign.js";
 import { cardLevel, computeTickets, missionLikes, noticedWeeks, partStandings, rankReviews, reviewLikes, weeklyPartBoard } from "../lib/scoring.js";
 import { angelGiftStatus, angelQueue, angelQueueStatus, matchAngels, needyReceivers } from "../lib/angels.js";
-import { recapStats } from "../lib/recap.js";
+import { recapScreenStats } from "../lib/recap.js";
 import { SHOW_AUTO, SHOW_MAX, autoPicks, pickList, shareGroups, showRows } from "../lib/reviewShow.js";
 import { PACK_KIND, PHOTO_IMGS_MAX, PHOTO_ITEMS_MAX, cleanPack } from "../lib/recapPhotos.js";
 import { clearRecapPhotos, loadRecapPhotos, saveRecapPhotos } from "../lib/recapPhotoStore.js";
-import { Recap } from "./Reveal.jsx";
-import { PresenterDeco } from "../xmas.jsx";
+import { RecapRehearsal } from "./Reveal.jsx";
 import { GOLD_DRAW, PRIZES, TICKET_RULES as R } from "../config/prizes.js";
 import { drawGold, goldCandidates, goldCount, goldWeekClosed, isGoldChoice } from "../lib/gold.js";
 import { secureRandom } from "../lib/random.js";
@@ -354,7 +353,7 @@ function AdminFull() {
       {phase >= PHASE.RUNNING && <ClueFixLog />}
       {phase >= PHASE.RUNNING && phase <= PHASE.SCORING && <Moderation />}
       {phase >= PHASE.GUESSING && phase <= PHASE.SCORING && <ReviewPicks />}
-      {phase >= PHASE.GUESSING && <RecapPhotos />}
+      {phase >= PHASE.GUESSING && <RecapPhotos roster={fullRoster} />}
       {phase === PHASE.SCORING && <Scoring />}
       {phase >= PHASE.RUNNING && <Accounts />}
       {phase >= PHASE.RUNNING && <WriteCounts />}
@@ -2923,7 +2922,6 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
       return { slot, level: c?.level || null, text: c?.text || "", done: missions[g]?.done?.[slot] === true, redeemed: Boolean(red && !red.voided) };
     })];
   }));
-  const feedList = Object.values(feed).filter((f) => !f.voided && !f.hidden);
   // 후기별 "남이 누른 공감 수" → 3등 베스트 후기상(가장 많이 받은 후기)과 2등 동점 기준(마니또마다 내 미션 후기가 받은 공감의 합).
   // 당사자 두 사람(후기를 쓴 받는 사람, 그 미션을 한 마니또)이 누른 공감은 뺀다. 공감 문서(feedLikes)를 통째로 읽으면 최대 수천 건이라,
   // 공감을 받은 후기마다 두 사람의 문서(ID가 "글ID_pid"로 정해져 있다)만 골라 읽는다.
@@ -2952,18 +2950,15 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
   }
   const volunteerQueue = angelQueue(angelVolunteers, people); // 수호천사 지원 중인 사람(지원 순서)
   const stats = {
-    people: people.filter((p) => p.joined && !p.dropout).length,
+    // 식순 1번 "3주 결산의 시간" 영상이 쓰는 숫자(people·reviews·likes·angelMissions·recap — 이름·짝·파트별 숫자 없음).
+    // 집계 전 미리 보기(RecapPhotos)와 같은 식(recap.js recapScreenStats)
+    ...recapScreenStats({ people, missions, deliveries, toManito, midGuesses, handover, feed, angelGifts }),
     missions: Object.values(tickets).reduce((s, t) => s + (t.mission || 0), 0),
     notes: Object.values(deliveries).filter((d) => d.kind === "note").length,
-    reviews: feedList.length,
-    likes: feedList.reduce((s, f) => s + (f.likes || 0), 0),
     toManito: Object.keys(toManito).length,
-    angelMissions: angelGiftStatus(Object.values(angelGifts)).filter((g) => g.counted).length,
     correct: Object.entries(finalGuess).filter(([r, g]) => assignMap[g] === r).length,
     guessed: Object.keys(finalGuess).length,
     angelVolunteers: volunteerQueue.length, // "숨은 수호천사" 소개 글("지원자는 많았지만")에만 쓴다(화면에 숫자는 안 보인다)
-    // 식순 1번 "3주 결산의 시간" 영상의 숫자(이름·짝·파트별 숫자 없음 — recap.js)
-    recap: recapStats({ people, missions, deliveries, toManito, midGuesses, handover }),
   };
   // 송년회 "숨은 수호천사" 장면: 확인된 미션이 1건 이상인 연결의 수호천사만. 대상은 저장하지 않는다(장면은 수호천사만 소개 — 사용자가 정함, 12/7.
   // 결과 문서는 공개 단계에 참여자 누구나 읽는다). order = 몇 번째로 지원했는지(기록용, 화면에는 안 보인다)
@@ -3120,13 +3115,25 @@ function shrinkImage(img, { side = 900, crop = null, quality = 0.82 } = {}) {
   return canvas.toDataURL("image/jpeg", quality);
 }
 const EMPTY_PHOTO = { date: "", title: "", caption: "", review: "" };
-function RecapPhotos() {
+// 집계 전 미리 보기용 숫자: 지금 자료를 한 번 읽어 집계와 같은 식으로 계산한다(recap.js recapScreenStats). 아무것도 쓰지 않는다.
+// 미션·완료 알림·한마디·주차별 추측·피드·수호천사 미션을 문서 수만큼 읽으므로 누를 때만 읽고 PREVIEW_TTL 동안은 읽어 둔 숫자를 쓴다
+const PREVIEW_TTL = 10 * 60 * 1000;
+async function recapPreviewStats(roster) {
+  const [missions, deliveries, toManito, midGuesses, feed, angelGifts] = await Promise.all(
+    ["giverMissions", "deliveries", "toManito", "midGuesses", "feed", "angelGifts"].map((n) => readAll(n).catch(() => ({})))
+  );
+  const handover = handoverItems(await getDoc(doc(db, "meta", "handover")).then((s) => (s.exists() ? s.data() : null)).catch(() => null));
+  const people = roster.map((r) => ({ pid: r.pid, joined: Boolean(r.uid), dropout: Boolean(r.dropout) }));
+  return recapScreenStats({ people, missions, deliveries, toManito, midGuesses, handover, feed, angelGifts });
+}
+function RecapPhotos({ roster }) {
   const [cur, setCur] = useState(undefined); // 지금 올라가 있는 묶음(없으면 null)
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [form, setForm] = useState(EMPTY_PHOTO);
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(null); // 미리 보기에 넘길 { stats, at }
+  const numbers = useRef(null); // 읽어 둔 숫자 { stats, at }
   const packInput = useRef(null);
   const photoInput = useRef(null);
   const reload = () => loadRecapPhotos({ force: true }).then(setCur);
@@ -3193,6 +3200,25 @@ function RecapPhotos() {
       await store(pack, `${i + 1}번째 화면 "${cur.items[i].title || "(제목 없음)"}"에 사진을 더했어요.`);
     });
   }
+  async function openPreview() {
+    setError("");
+    if (!numbers.current || Date.now() - numbers.current.at > PREVIEW_TTL) {
+      if (!roster) { setError("명단을 아직 읽는 중이에요. 잠시 뒤 다시 눌러 주세요."); return; }
+      setBusy(true);
+      setMsg("숫자를 읽는 중…");
+      try {
+        numbers.current = { stats: await recapPreviewStats(roster), at: Date.now() };
+        setMsg("");
+      } catch (err) {
+        setMsg("");
+        setError(`숫자를 읽지 못했어요(${err?.code || err?.message || "알 수 없는 오류"}).`);
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    setPreview(numbers.current);
+  }
   const clearAll = () => window.confirm("결산 영상 사진을 모두 지울까요? (영상은 숫자 화면만 남아요)") && run(() => clearRecapPhotos().then(() => setMsg("모두 지웠어요.")));
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
   return (
@@ -3200,6 +3226,10 @@ function RecapPhotos() {
       <p className="small">
         발표 화면 첫 장면 <b>"3주 결산의 시간" 영상</b>에서 숫자 화면 뒤에 사진 화면이 한 장씩 이어지고(사진 + 날짜·제목·한 줄·후기), 마지막에 모아 보기가 나와요.
         사진은 공개 저장소가 아니라 이 사이트의 자료(로그인한 참여자·운영자만 읽음)에 저장돼요. 올린 뒤에는 휴대폰에서 새로 고치지 않아도 영상이 시작될 때 읽어요.
+      </p>
+      <p className="small">
+        <b>"영상 미리 보기"</b>는 집계 전에도 숫자 화면까지 영상 전체를 보여 줘요. 발표 때처럼 "다음 ▶"·"◀ 이전"(화살표 키)으로 넘기고, 아래 줄에 그 화면에서 할 짧은 멘트가 나와요(멘트는 넘기는 기기에만 보여요).
+        누르면 미션·쪽지·피드 자료를 한 번 읽어(문서 수만큼, 10분 안에 다시 누르면 읽어 둔 숫자) 지금 기준으로 계산하고 <b>아무것도 저장하지 않아요</b>. 이름은 나오지 않아요. 발표 때의 숫자는 집계할 때 다시 계산돼서 그 사이에 올라온 후기·공감만큼 조금 달라질 수 있어요.
       </p>
       <p className="small note" role="status">
         {cur === undefined ? "확인하는 중…" : cur ? `지금 사진 화면 ${cur.items.length}개${cur.grid ? `, 모아 보기 ${cur.grid.thumbs.length}장` : ""}이 올라가 있어요.` : "아직 올린 사진이 없어요(영상은 숫자 화면만 나와요)."}
@@ -3219,7 +3249,7 @@ function RecapPhotos() {
       <div className="inline">
         <input ref={packInput} type="file" accept="application/json,.json" hidden onChange={onPack} data-testid="recap-pack" />
         <button type="button" className="pk-btn sm main" disabled={busy} onClick={() => packInput.current?.click()}>사진 묶음 파일 올리기</button>
-        {cur && <button type="button" className="pk-btn sm" disabled={busy} onClick={() => setPreview(true)}>영상 미리 보기</button>}
+        <button type="button" className="pk-btn sm gold" disabled={busy} onClick={openPreview}>영상 미리 보기</button>
         {cur && <button type="button" className="pk-btn sm ghost" disabled={busy} onClick={clearAll}>모두 지우기</button>}
       </div>
       <details className="how">
@@ -3237,14 +3267,11 @@ function RecapPhotos() {
       {msg && <p className="note small" role="status">{msg}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {preview && (
-        <div className="presenter is-viewer" role="dialog" aria-label="결산 영상 미리 보기">
-          <PresenterDeco />
-          <div className="pres-stage"><Recap r={{ stats: {} }} /></div>
-          <div className="pres-controls viewer">
-            <span className="small">미리 보기 · 숫자 화면은 집계한 뒤 발표 화면에서 나와요</span>
-            <button className="pk-btn sm" onClick={() => setPreview(false)}>닫기</button>
-          </div>
-        </div>
+        <RecapRehearsal
+          r={{ stats: preview.stats }}
+          note={`숫자는 ${new Date(preview.at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })} 기준`}
+          onClose={() => setPreview(null)}
+        />
       )}
     </Panel>
   );
