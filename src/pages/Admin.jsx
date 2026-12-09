@@ -17,6 +17,8 @@ import { SHOW_AUTO, SHOW_MAX, autoPicks, pickList, shareGroups, showRows } from 
 import { PACK_KIND, PHOTO_IMGS_MAX, PHOTO_ITEMS_MAX, cleanPack } from "../lib/recapPhotos.js";
 import { clearRecapPhotos, loadRecapPhotos, saveRecapPhotos } from "../lib/recapPhotoStore.js";
 import { RecapRehearsal } from "./Reveal.jsx";
+import { openFaces, openUrl } from "../lib/openRecap.js";
+import { closeOpenLink, loadOpenLink, saveOpenLink, syncOpenStats } from "../lib/openRecapStore.js";
 import { GOLD_DRAW, PRIZES, TICKET_RULES as R } from "../config/prizes.js";
 import { drawGold, goldCandidates, goldCount, goldWeekClosed, isGoldChoice } from "../lib/gold.js";
 import { secureRandom } from "../lib/random.js";
@@ -3430,6 +3432,79 @@ async function recapPreviewStats(roster) {
   const people = roster.map((r) => ({ pid: r.pid, joined: Boolean(r.uid), dropout: Boolean(r.dropout) }));
   return recapScreenStats({ people, missions, deliveries, toManito, midGuesses, handover, feed, angelGifts });
 }
+// 로그인 없이 결산 영상 보기(사용자가 정함, 12/9: "로그인 안 해도 결산은 다 같이 볼 수 있게" — 휴대폰에서 로그인이 안 되는 사람이 있어서).
+// "링크 만들기"가 결산 영상에 쓰는 숫자·캐릭터 번호·사진을 open/{열쇠}*에 복사한다(lib/openRecap.js, 보안 규칙 20261209 — 열쇠를 아는 사람만 읽음).
+// 숫자는 집계 결과가 있으면 그것, 없으면 지금 자료로 계산한 것(미리 보기와 같은 식 — 집계하면 저절로 맞춰진다). 사진을 바꾼 뒤에는 "다시 맞추기".
+function OpenRecapLink({ roster }) {
+  const [link, setLink] = useState(undefined); // 없으면 null
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { loadOpenLink().then(setLink).catch(() => setLink(null)); }, []);
+  async function numbers() {
+    const res = await getDoc(doc(db, "results", "public")).then((x) => (x.exists() ? x.data() : null)).catch(() => null);
+    if (res?.stats) return { stats: res.stats, parts: (res.partBoard || []).length > 0, from: "집계 결과" };
+    if (!roster) throw new Error("명단을 아직 읽는 중이에요. 잠시 뒤 다시 눌러 주세요");
+    return { stats: await recapPreviewStats(roster), parts: roster.some((r) => (r.part || "").trim()), from: "지금 자료(집계 전 — 집계하면 저절로 맞춰져요)" };
+  }
+  async function make(again) {
+    if (!again && !window.confirm("로그인 없이 결산 영상을 볼 수 있는 링크를 만들까요?\n\n· 링크를 아는 사람은 누구나 로그인 없이 결산 영상(숫자, 캐릭터, 올린 사진과 그 설명·후기 글)을 볼 수 있어요.\n· 이름·짝·응모권은 들어가지 않아요(사진이나 후기 글 안에 적힌 이름은 그대로 보여요).\n· 마니또 공개와 시상은 이 링크로 볼 수 없어요.\n· 행사가 끝나면 \"링크 닫기\"로 닫을 수 있어요.")) return;
+    setBusy(true);
+    setMsg(again ? "다시 맞추는 중…" : "만드는 중… (사진을 복사해요)");
+    try {
+      const { stats, parts, from } = await numbers();
+      const avatars = await readAll("avatars").catch(() => ({}));
+      const next = await saveOpenLink({ link: again ? link : null, stats, faces: openFaces(stats, avatars), parts });
+      setLink(next);
+      setMsg(`${again ? "다시 맞췄어요" : "링크를 만들었어요"} · 숫자는 ${from} 기준 · 사진 화면 ${next.n}개`);
+    } catch (err) {
+      setMsg(err?.code === "permission-denied"
+        ? "하지 못했어요. Firebase 콘솔의 보안 규칙이 예전 것이에요 — 새 규칙(20261209)을 게시한 뒤 다시 눌러 주세요."
+        : `하지 못했어요(${err?.code || err?.message || "알 수 없는 오류"}).`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function close() {
+    if (!window.confirm("로그인 없이 보는 결산 링크를 닫을까요? (복사해 둔 숫자·사진을 지워요. 이미 나눠 준 링크는 열리지 않게 돼요.)")) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      await closeOpenLink(link);
+      setLink(null);
+      setMsg("링크를 닫았어요.");
+    } catch (err) {
+      setMsg(`닫지 못했어요(${err?.code || err?.message || "알 수 없는 오류"}).`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const url = link ? openUrl(window.location.origin, window.location.pathname, link.key) : "";
+  const copy = () => navigator.clipboard?.writeText(url).then(() => setMsg("링크를 복사했어요. 메신저로 보내 주세요."), () => setMsg("복사하지 못했어요. 주소 칸을 길게 눌러 복사해 주세요."));
+  return (
+    <div className="stack tight" data-testid="open-recap">
+      <p className="small">
+        <b>로그인 없이 결산 영상 보기 (링크)</b> — 휴대폰에서 로그인이 안 되는 사람도 결산 영상은 같이 볼 수 있게, 이 링크로 열면 로그인 없이 결산 영상만 보여요.
+        발표 화면에서 결산 화면을 넘기면 같이 넘어가요. 마니또 공개와 시상은 로그인한 화면에서만 보여요. <b>링크를 아는 사람은 누구나</b> 볼 수 있으니 부서 사람에게만 보내 주세요.
+      </p>
+      {link === undefined ? <p className="small muted">확인하는 중…</p> : link ? (
+        <>
+          <input className="pk-input" readOnly value={url} aria-label="로그인 없이 결산 영상 보기 링크" onFocus={(e) => e.target.select()} />
+          <div className="inline">
+            <button type="button" className="pk-btn sm main" disabled={busy} onClick={copy}>링크 복사</button>
+            <button type="button" className="pk-btn sm" disabled={busy} onClick={() => make(true)}>숫자·사진 다시 맞추기</button>
+            <button type="button" className="pk-btn sm ghost" disabled={busy} onClick={close}>링크 닫기</button>
+          </div>
+          <p className="small muted">링크를 만든 뒤에 사진을 올리거나 바꿨으면 "숫자·사진 다시 맞추기"를 눌러 주세요. 집계하면 숫자는 저절로 맞춰져요.</p>
+        </>
+      ) : (
+        <div className="inline">
+          <button type="button" className="pk-btn sm" disabled={busy} onClick={() => make(false)}>로그인 없이 보는 링크 만들기</button>
+        </div>
+      )}
+      {msg && <p className="small note" role="status">{msg}</p>}
+    </div>
+  );
+}
 function RecapPhotos({ roster }) {
   const [cur, setCur] = useState(undefined); // 지금 올라가 있는 묶음(없으면 null)
   const [busy, setBusy] = useState(false);
@@ -3556,6 +3631,7 @@ function RecapPhotos({ roster }) {
         <button type="button" className="pk-btn sm gold" disabled={busy} onClick={openPreview}>영상 미리 보기</button>
         {cur && <button type="button" className="pk-btn sm ghost" disabled={busy} onClick={clearAll}>모두 지우기</button>}
       </div>
+      <OpenRecapLink roster={roster} />
       <details className="how">
         <summary>사진 한 장 더하기</summary>
         <form className="stack tight" onSubmit={addOne}>
@@ -3641,6 +3717,8 @@ function Scoring() {
       step: 0, // 발표 화면 진행. 참여자 결과 화면은 운영자가 넘긴 장면까지만 보인다
       computedAt: serverTimestamp(),
     });
+    // 로그인 없이 보는 결산 링크(lib/openRecap.js)가 있으면 그 숫자도 집계 결과로 맞춘다(없으면 아무것도 안 함, 실패해도 집계는 그대로)
+    await syncOpenStats(extras.stats, partStandings(people, tickets).length > 0).catch(() => {});
   }
 
   // 검산: 저장된 결과의 응모권을 지금 자료로 다시 계산해 비교한다(저장하지 않음).

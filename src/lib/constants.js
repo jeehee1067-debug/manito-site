@@ -1,7 +1,7 @@
 export const PHASES = ["준비", "미션 진행", "최종 지목", "마감", "집계", "공개"];
 // 마감(3): 지목까지 끝나고 집계를 기다리는 단계. 예전에는 투표 단계였다(투표는 없앴고, 단계는 한 칸씩만 넘어가므로 번호는 그대로 둔다)
 // 화면 코드 버전(배포할 때마다 올린다). 발표 화면이 이 값을 public/stage.build에 남기고, 더 예전 코드로 열려 있는 휴대폰은 맨 위 줄에 "새로 고침"을 보인다(StageBar).
-export const APP_BUILD = 2026120909;
+export const APP_BUILD = 2026120910;
 export const PHASE = { SETUP: 0, RUNNING: 1, GUESSING: 2, CLOSED: 3, SCORING: 4, REVEAL: 5 };
 
 export const REVIEW_MIN = 20;
@@ -135,7 +135,7 @@ export const MAIL_LINK = "@mail";
 
 // 게시돼 있어야 하는 보안 규칙 버전. firestore.rules의 rulesVersion과 같아야 한다.
 // 규칙에서 화면이 쓰는 경로·값의 모양을 바꿀 때 양쪽을 같이 올린다. 운영 화면이 이 값으로 "콘솔의 규칙이 예전 것"인지 확인해 알려 준다.
-export const RULES_VERSION = "20261208";
+export const RULES_VERSION = "20261209";
 // 마니또에게 한마디: 주차마다 보낼 수 있는 수(사용자가 정함, 11/27: "이번 주 한마디를 다 써서 선물 여부를 알릴 수가 없다" —
 // 마니또 카페 주문·받았다는 인사·찔러보기를 한 번에 다 할 수 없어서 1번 → 3번). firestore.rules의 toManito 문서 ID(_2·_3)와 같아야 한다(npm test).
 export const TO_MANITO_MAX = 3;

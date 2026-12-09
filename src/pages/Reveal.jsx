@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { doc, onSnapshot, runTransaction, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { db } from "../firebase.js";
-import { useApp, Loading } from "../App.jsx";
+import { AppCtx, defaultAvatar, useApp, Loading } from "../App.jsx";
 import { APP_BUILD, LEVEL_LABEL, PHASE, SCHEDULE, isGoldCard } from "../lib/constants.js";
 import { GOLD_DRAW, PRIZES, TICKET_RULES } from "../config/prizes.js";
 import { ONLINE_PRIZE, PAPER_TIERS, PRIZE_ORDER, drawOnline, resolvePrizes, verifyOnline } from "../lib/scoring.js";
@@ -10,7 +10,9 @@ import { goldWinnerWeeks, shownTitles, titleValue } from "../lib/titles.js";
 import { groupSize, reviewSize, shareGroups, shareIntro } from "../lib/reviewShow.js";
 import { photoFrames, photoMs, photoSize } from "../lib/recapPhotos.js";
 import { recapCue } from "../lib/recap.js";
-import { loadRecapPhotos, loadedRecapPhotos } from "../lib/recapPhotoStore.js";
+import { loadRecapPhotos, loadedRecapPhotos, setRecapPhotoSource } from "../lib/recapPhotoStore.js";
+import { openIndexId, openMode, openPhotoId, openRfOf } from "../lib/openRecap.js";
+import { loadOpenLink, pushOpenRf } from "../lib/openRecapStore.js";
 import { Avatar, Dialogue, Panel } from "../ui.jsx";
 import { PresenterDeco } from "../xmas.jsx";
 import { Burst, Flash, FxLayer, Rain, Rays, fxSeen, markFx } from "./Fx.jsx";
@@ -727,6 +729,17 @@ function Presenter({ r, slides, onClose, dry = false }) {
     const t = setTimeout(() => { sent.current = key; push(fresh ? saveStep(slides, i, rf) : saveView(i, rf)); }, SAVE_DELAY);
     return () => clearTimeout(t);
   }, [key, r.step]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 로그인 없이 보는 결산(lib/openRecap.js): 운영자가 링크를 만들어 두었으면 결산 영상의 지금 화면 이름을 open/{열쇠}.rf에도 남긴다.
+  // 발표와 따로 움직인다 — 링크가 없으면 아무것도 하지 않고, 실패해도 발표에는 영향이 없다
+  const [openKey, setOpenKey] = useState(null);
+  useEffect(() => { if (!dry) loadOpenLink().then((l) => setOpenKey(l?.key || null)).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const openRf = openRfOf(slides, i, rf);
+  const openSent = useRef(null);
+  useEffect(() => {
+    if (dry || !openKey || openSent.current === openRf) return undefined;
+    const t = setTimeout(() => { openSent.current = openRf; pushOpenRf(openKey, openRf).catch(() => { openSent.current = null; }); }, SAVE_DELAY);
+    return () => clearTimeout(t);
+  }, [openKey, openRf]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const on = (e) => {
       if (e.target.tagName === "INPUT") return;
@@ -922,6 +935,52 @@ function recapFrames(r, photos) {
   f.push(...photoFrames(photos)); // 사진 화면(사진마다 하나)과 모아 보기 — 숫자 화면 뒤, 맺음말 앞
   f.push("outro");
   return f;
+}
+// 로그인 없이 보는 결산 영상(사용자가 정함, 12/9: "로그인 안 해도 결산은 다 같이 볼 수 있게"). 주소 …/?recap=열쇠 로 열면 App이 이 화면만 보인다.
+// open/{열쇠} 1건을 구독해(보안 규칙 20261209: 열쇠를 아는 사람은 로그인 없이 get) 숫자·캐릭터 번호와 운영자가 지금 띄운 화면 이름(rf)을 받는다.
+//  - rf가 ""(발표 전): 첫 화면에 머문다 / 화면 이름: 운영자가 넘기는 대로 따라간다 / "done"(영상이 끝남): 각자 다시 볼 수 있다(저절로 넘어감)
+// 결산 영상만 보인다 — 마니또 공개·시상은 로그인한 화면에서만.
+export function OpenRecap({ k }) {
+  useState(() => { setRecapPhotoSource({ col: "open", indexId: openIndexId(k), photoId: (i) => openPhotoId(k, i) }); return true; });
+  const [data, setData] = useState(undefined); // undefined: 읽는 중, null: 없음(닫힌 링크·틀린 주소·규칙이 예전 것)
+  useWakeLock();
+  useEffect(() => onSnapshot(doc(db, "open", k), (s) => setData(s.exists() ? s.data() : null), () => setData(null)), [k]);
+  const faces = data?.faces;
+  const app = useMemo(() => ({ avatarOf: (pid) => faces?.[pid] ?? defaultAvatar(pid), avatarReady: () => true, loadAvatar: () => {} }), [faces]);
+  const { mode, frame } = openMode(data?.rf);
+  const ctx = useMemo(() => (mode === "free" ? null : { stage: { rf: frame } }), [mode, frame]);
+  const r = useMemo(() => ({ stats: data?.stats || {}, partBoard: data?.parts ? [0] : [] }), [data?.stats, data?.parts]);
+  const home = () => { window.location.href = window.location.pathname; };
+  if (data === undefined) return <Loading text="결산 영상을 불러오는 중" />;
+  if (!data) {
+    return (
+      <main className="app narrow">
+        <section className="panel">
+          <h2 className="panel-title">결산 영상을 열 수 없어요</h2>
+          <p>링크가 닫혔거나 주소가 달라요. 운영진에게 링크를 다시 받아 주세요.</p>
+          <button className="pk-btn main" onClick={home}>사이트로 가기 (로그인)</button>
+        </section>
+      </main>
+    );
+  }
+  return (
+    <AppCtx.Provider value={app}>
+      <ViewerCtx.Provider value={ctx}>
+        <div className="presenter is-viewer" role="dialog" aria-label="결산 영상" data-open-mode={mode}>
+          <PresenterDeco />
+          <div className="pres-stage"><Recap key={mode === "free" ? "free" : "live"} r={r} /></div>
+          <div className="pres-controls viewer">
+            <span className="small">
+              {mode === "wait" ? "곧 시작해요 · 운영진이 넘기면 같이 넘어가요"
+                : mode === "follow" ? <><span className="stage-live" aria-hidden="true" /> 결산 영상 같이 보는 중</>
+                  : "결산 영상이 끝났어요(다시 보기) · 마니또 공개와 시상은 로그인한 화면에서 볼 수 있어요"}
+            </span>
+            <button className="pk-btn sm" onClick={home}>로그인하러 가기</button>
+          </div>
+        </div>
+      </ViewerCtx.Provider>
+    </AppCtx.Provider>
+  );
 }
 // 집계 전 미리 보기(운영 화면 "결산 영상 사진" → "영상 미리 보기", 사용자가 정함 12/9: "그때 아예 처음 보는 건 좀 그렇잖아... 미리 보게 해줘"):
 // 발표 때와 같은 방식으로 운영자가 "다음"·"이전"(화살표 키)으로 넘기고, 아래에 그 화면의 멘트(recap.js RECAP_CUES)가 보인다. 아무것도 저장하지 않는다.

@@ -7,13 +7,21 @@ import { INDEX_ID, joinPack, packDocs, photoDocId } from "./recapPhotos.js";
 const RETRY_MS = 30000; // 사진이 없다고 읽힌 뒤 다시 읽어 보는 간격(운영자가 나중에 올렸을 때)
 let cache = null; // { at, promise }
 let last = undefined; // 마지막으로 읽은 값(동기적으로 쓸 수 있게)
+// 읽는 곳: 보통은 public/*(로그인한 참여자·운영자). 로그인 없이 보는 결산(lib/openRecap.js)은 open/{열쇠}_idx·open/{열쇠}_p{번호}
+let source = { col: "public", indexId: INDEX_ID, photoId: photoDocId };
+export function setRecapPhotoSource(next) {
+  source = next;
+  cache = null;
+  last = undefined;
+}
 
 async function read() {
-  const idx = await getDoc(doc(db, "public", INDEX_ID));
+  const { col, indexId, photoId } = source;
+  const idx = await getDoc(doc(db, col, indexId));
   if (!idx.exists()) return null;
   const index = idx.data();
   const photos = await Promise.all((index.items || []).map((_, i) =>
-    getDoc(doc(db, "public", photoDocId(i))).then((s) => (s.exists() ? s.data() : null)).catch(() => null)));
+    getDoc(doc(db, col, photoId(i))).then((s) => (s.exists() ? s.data() : null)).catch(() => null)));
   return joinPack(index, photos);
 }
 
