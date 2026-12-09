@@ -77,7 +77,7 @@ service cloud.firestore {
     // 게시된 규칙의 버전 확인용. 운영 화면이 이 경로를 읽어 보고, 거부되면 "콘솔의 규칙이 예전 것"이라고 알려 준다.
     // 화면이 쓰는 경로·값의 모양을 바꿀 때 src/lib/constants.js의 RULES_VERSION과 같이 올린다.
     match /rulesVersion/{v} {
-      allow get: if isAdmin() && v == '20261208';
+      allow get: if isAdmin() && v == '20261209';
     }
 
     // ── 설정 ──────────────────────────────────────────────────────────────
@@ -179,6 +179,16 @@ service cloud.firestore {
     match /public/{docId} {
       allow read: if member();
       allow write: if isAdmin();
+    }
+
+    // 로그인 없이 보는 결산 영상(규칙 20261209, 사용자가 정함 12/9 — 휴대폰에서 로그인이 안 되는 사람도 같이 보게. lib/openRecap.js).
+    // 운영자가 "링크 만들기"로 만든 추측할 수 없는 열쇠(24자)가 문서 ID 앞에 들어 있다: open/{열쇠}, open/{열쇠}_idx, open/{열쇠}_p{번호}.
+    // 한 건 읽기(get)만 누구에게나 열고 목록(list)은 운영자만 — 열쇠(링크)를 모르면 읽을 수 없다.
+    // 결산 영상에 나오는 것만 넣는다(숫자, 캐릭터 번호, 운영자가 올린 사진과 설명). 이름·짝·응모권은 넣지 않는다.
+    match /open/{id} {
+      allow get: if id.size() >= 24;
+      allow list: if isAdmin();
+      allow write: if isAdmin() && id.size() >= 24;
     }
 
     // 초대 코드 -> 명단 연결

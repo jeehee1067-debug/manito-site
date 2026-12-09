@@ -2857,3 +2857,37 @@ test("최종 지목 보완: 맞힌 3주차 추측이 반영되면 그 마니또�
   assert.match(rows.find((x) => x.pid === "B").memo, /최종 지목은 3주차 추측을 반영/);
   assert.match(rows.find((x) => x.pid === "A").memo, /최종 지목은 운영자가 대신 입력/);
 });
+
+// ── 로그인 없이 보는 결산 영상(lib/openRecap.js, 규칙 20261209) ──
+test("로그인 없이 보는 결산: 열쇠 모양·주소·규칙의 길이와 같은지, 화면 이름, 넣는 숫자", async () => {
+  const { OPEN_DONE, OPEN_KEY_LEN, isOpenKey, newOpenKey, openFaces, openKeyFrom, openMode, openRfOf, openStats, openUrl } = await import("../src/lib/openRecap.js");
+  const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const block = rules.slice(rules.indexOf("match /open/{id}"));
+  assert.match(block.slice(0, 200), new RegExp(`allow get: if id\\.size\\(\\) >= ${OPEN_KEY_LEN};`), "규칙의 열쇠 길이와 같아야 한다");
+  assert.match(block.slice(0, 200), /allow list: if isAdmin\(\);/, "목록은 운영자만");
+
+  const key = newOpenKey(Uint8Array.from({ length: 24 }, (_, i) => i * 7));
+  assert.equal(key.length, OPEN_KEY_LEN);
+  assert.ok(isOpenKey(key));
+  assert.notEqual(newOpenKey(), newOpenKey(), "만들 때마다 다르다");
+  assert.equal(isOpenKey("short"), false);
+  assert.equal(isOpenKey(`${key}/x`), false);
+  assert.equal(openKeyFrom(`?recap=${key}`), key);
+  assert.equal(openKeyFrom("?recap=abc"), null, "모양이 안 맞으면 없는 것으로");
+  assert.equal(openKeyFrom("?join"), null);
+  assert.equal(openUrl("https://a.b", "/site/", key), `https://a.b/site/?recap=${key}`);
+
+  const slides = [{ type: "program" }, { type: "cards" }, { type: "intro" }, { type: "pairAsk" }];
+  assert.equal(openRfOf(slides, 0, ""), "", "결산 영상 전: 곧 시작");
+  assert.equal(openRfOf(slides, 2, "people"), "people");
+  assert.equal(openRfOf(slides, 3, ""), OPEN_DONE, "결산 영상을 지나가면 끝");
+  assert.deepEqual(openMode(""), { mode: "wait", frame: "open" });
+  assert.deepEqual(openMode(undefined), { mode: "wait", frame: "open" });
+  assert.deepEqual(openMode("photo3"), { mode: "follow", frame: "photo3" });
+  assert.deepEqual(openMode(OPEN_DONE), { mode: "free", frame: "" });
+
+  // 영상이 쓰는 숫자만: 지목 수·맞힌 수 같은 것은 넣지 않는다
+  const stats = { people: 4, reviews: 3, likes: 9, angelMissions: 1, guessed: 4, correct: 2, angelVolunteers: 5, recap: { faces: ["A", "B"], weeks: { 1: 100 } } };
+  assert.deepEqual(Object.keys(openStats(stats)).sort(), ["angelMissions", "likes", "people", "recap", "reviews"]);
+  assert.deepEqual(openFaces(stats, { A: { avatar: 3 }, C: { avatar: 5 }, B: {} }), { A: 3 }, "영상에 나오는 사람의 캐릭터 번호만");
+});

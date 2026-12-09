@@ -247,6 +247,37 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await preview.getByRole("button", { name: "닫기" }).click();
   await preview.waitFor({ state: "detached" });
   assert.equal(JSON.stringify(await get("public/stage")), stageBefore, "미리 보기는 진행 표시(public/stage)를 쓰지 않는다");
+  // 로그인 없이 보는 결산 링크(lib/openRecap.js): 운영자가 만들면 로그인하지 않은 브라우저가 그 주소로 결산 영상만 본다
+  await photoPanel.getByRole("button", { name: "로그인 없이 보는 링크 만들기" }).click();
+  const openInput = photoPanel.getByLabel("로그인 없이 결산 영상 보기 링크");
+  await openInput.waitFor({ timeout: 20000 });
+  const openLink = await openInput.inputValue();
+  assert.match(openLink, /\?recap=[A-Za-z0-9]{24}$/, "링크에 24자 열쇠");
+  assert.ok(dialogs.some((d) => d.includes("링크를 아는 사람은 누구나")), "만들기 전에 누가 볼 수 있는지 확인창");
+  await photoPanel.getByText(new RegExp(`링크를 만들었어요 · 숫자는 집계 결과 기준 · 사진 화면 ${PHOTOS}개`)).waitFor();
+  const openKey = openLink.split("recap=")[1];
+  {
+    const main = await get(`open/${openKey}`);
+    assert.equal(main.fields.rf.stringValue, "", "발표 전: 화면 이름이 비어 있다");
+    for (const k of Object.keys(main.fields.stats.mapValue.fields)) assert.ok(["angelMissions", "likes", "missions", "people", "recap", "reviews"].includes(k), `영상이 쓰는 숫자만(${k})`);
+    assert.ok(!JSON.stringify(main).includes(NAMES[0]), "복사한 문서에 이름이 없다");
+    for (let i = 0; i < PHOTOS; i++) assert.ok((await get(`open/${openKey}_p${i}`)).fields.imgs.arrayValue.values.length >= 1, "사진도 복사");
+  }
+  const guestCtx = await browser.newContext({ viewport: { width: 390, height: 780 } }); // 로그인하지 않은 새 브라우저
+  const guest = await guestCtx.newPage();
+  guest.on("pageerror", (e) => errors.push(`[손님] pageerror ${e.message}`));
+  const guestView = (mode) => guest.locator(`.presenter[data-open-mode=${mode}]`);
+  await guest.goto(openLink);
+  await guestView("wait").locator(".recap[data-frame=open]").waitFor({ timeout: 15000 });
+  await guest.getByText("곧 시작해요").waitFor();
+  assert.equal(await guest.locator(".recap-nav button:not([disabled])").count(), 0, "손님은 화면을 고를 수 없다");
+  {
+    // 열쇠가 틀리면 열리지 않는다
+    const bad = await guestCtx.newPage();
+    await bad.goto(openLink.replace(openKey, "x".repeat(24)));
+    await bad.getByText("결산 영상을 열 수 없어요").waitFor({ timeout: 15000 });
+    await bad.close();
+  }
   await admin.screenshot({ path: path.join(SHOTS, "admin-recap-panel.png"), fullPage: true });
   await H.tab(admin, "결과");
   await H.panel(admin, "발표 화면").getByRole("button", { name: "발표 화면 열기" }).click();
@@ -340,12 +371,15 @@ const PARTS = ["가파트", "나파트", "다파트"];
   assert.equal(await live(phoneA).locator(".recap").getAttribute("data-frame"), "open", "휴대폰: 저절로 넘어가지 않는다");
   assert.equal(await live(phoneA).locator(".recap-nav button:not([disabled])").count(), 0, "따라 보는 휴대폰은 화면을 고를 수 없다");
   assert.equal((await get("public/stage")).fields.rf.stringValue, "open", "지금 띄운 결산 화면을 진행 표시에 남긴다");
+  await guestView("follow").locator(".recap[data-frame=open]").waitFor({ timeout: 8000 }); // 손님: 발표가 결산 영상에 들어오면 따라 보기
   await snap("recap-0-open");
   for (let j = 1; j < frames; j++) {
     await next(); // "다음 ▶"이 결산 화면을 한 장 넘긴다(장면은 그대로)
     await pres.getByText(`결산 화면 ${j + 1} / ${frames}`).waitFor();
     const f = await pres.locator(".recap").getAttribute("data-frame");
     await live(phoneA).locator(`.recap[data-frame=${f}]`).waitFor({ timeout: 8000 }); // 휴대폰이 같은 화면으로 따라온다
+    await guestView("follow").locator(`.recap[data-frame=${f}]`).waitFor({ timeout: 8000 }); // 로그인 안 한 손님도 같은 화면
+    if (f.startsWith("photo")) await guest.locator(`.recap[data-frame=${f}] .recap-photo-imgs img`).first().waitFor({ timeout: 8000 });
     await snap(`recap-${j}-${f}`);
     if (f.startsWith("photo") || f === "grid") {
       // 사진 화면은 휴대폰(세로)에서도 한 장에 들어가야 한다
@@ -368,7 +402,14 @@ const PARTS = ["가파트", "나파트", "다파트"];
   await pres.locator(".recap .pres-title", { hasText: "3주 동안 정말 고마웠어요!" }).waitFor();
   const words = await pres.locator(".recap").innerText().catch(() => "");
   for (const n of NAMES) assert.ok(!words.includes(n), "결산 영상에 이름이 없다");
+  await guestView("follow").locator(".recap[data-frame=outro]").waitFor({ timeout: 8000 });
+  for (const n of NAMES) assert.ok(!(await guest.locator("body").innerText()).includes(n), "손님 화면에 이름이 없다");
+  await guest.screenshot({ path: path.join(SHOTS, "guest-recap-outro.png") });
   await next(); await snap("parts");
+  // 발표가 결산 영상을 지나가면 손님은 각자 다시 볼 수 있다(마니또 공개·시상은 보이지 않는다)
+  await guestView("free").waitFor({ timeout: 8000 });
+  await guest.getByText("마니또 공개와 시상은 로그인한 화면에서 볼 수 있어요").waitFor();
+  assert.equal((await get(`open/${openKey}`)).fields.rf.stringValue, "done");
   await next(); await snap("part-winner");
   await liveSnap("part-winner", 300);
 

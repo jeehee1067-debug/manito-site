@@ -2232,3 +2232,38 @@ describe("미션 늦게 열어 주기: 최종 지목 단계에 한 사람만 3�
     await assertFails(openLate(admin(), "p002")); // 미션 진행 단계에는 필요 없다
   });
 });
+
+// 로그인 없이 보는 결산 영상(규칙 20261209, lib/openRecap.js): 열쇠(24자 이상)를 아는 사람은 로그인 없이 한 건씩 읽고, 쓰기와 목록은 운영자만
+describe("로그인 없이 보는 결산: open/{열쇠}는 열쇠를 알면 누구나 get, 목록·쓰기는 운영자만 (규칙 20261209)", () => {
+  const KEY = "Abcdefghjkmnpqrstuvwxy23"; // 24자
+  beforeEach(async () => { await seed({ admins: [ADMIN, CO] }); });
+
+  test("운영자가 만들고, 로그인 안 한 사람이 열쇠로 읽고, 목록·쓰기·짧은 열쇠는 거부", async () => {
+    const anon = env.unauthenticatedContext().firestore();
+    await assertSucceeds(setDoc(doc(admin(), "open", KEY), { v: 1, stats: { people: 4 }, faces: {}, rf: "" }));
+    await assertSucceeds(setDoc(doc(admin(), "open", `${KEY}_idx`), { v: 1, n: 1, items: [] }));
+    await assertSucceeds(setDoc(doc(as(CO), "open", `${KEY}_p0`), { imgs: [] })); // 공동 운영자도(public/*과 같은 수준)
+    await assertSucceeds(updateDoc(doc(admin(), "open", KEY), { rf: "people" }));
+    // 로그인 없이: 열쇠를 알면 한 건씩 읽는다
+    await assertSucceeds(getDoc(doc(anon, "open", KEY)));
+    await assertSucceeds(getDoc(doc(anon, "open", `${KEY}_p0`)));
+    await assertSucceeds(getDoc(doc(p("p001"), "open", KEY)));
+    // 목록은 운영자만(열쇠를 모르면 찾을 수 없다)
+    await assertFails(getDocs(collection(anon, "open")));
+    await assertFails(getDocs(collection(p("p001"), "open")));
+    await assertSucceeds(getDocs(collection(admin(), "open")));
+    // 쓰기는 운영자만
+    await assertFails(setDoc(doc(anon, "open", KEY), { rf: "x" }));
+    await assertFails(updateDoc(doc(p("p001"), "open", KEY), { rf: "x" }));
+    await assertFails(deleteDoc(doc(anon, "open", KEY)));
+    // 짧은(추측할 수 있는) 이름은 만들 수도 읽을 수도 없다
+    await assertFails(setDoc(doc(admin(), "open", "recap"), { v: 1 }));
+    await assertFails(getDoc(doc(anon, "open", "recap")));
+    // 다른 경로는 그대로: 로그인 없이 public·results·meta를 읽을 수 없다
+    await assertFails(getDoc(doc(anon, "public", "stage")));
+    await assertFails(getDoc(doc(anon, "public", "recapPhotos")));
+    await assertFails(getDoc(doc(anon, "results", "public")));
+    await assertFails(getDoc(doc(anon, "meta", "openRecap")));
+    await assertSucceeds(deleteDoc(doc(admin(), "open", KEY)));
+  });
+});

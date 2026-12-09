@@ -12,7 +12,8 @@ import MyMission from "./pages/MyMission.jsx";
 import Detective from "./pages/Detective.jsx";
 import Feed from "./pages/Feed.jsx";
 import PartBoard from "./pages/PartBoard.jsx";
-import Reveal from "./pages/Reveal.jsx";
+import Reveal, { OpenRecap } from "./pages/Reveal.jsx";
+import { openKeyFrom } from "./lib/openRecap.js";
 import Admin, { AutoRunner } from "./pages/Admin.jsx";
 import { FeedDigestWriter } from "./lib/feedDigest.js";
 import { ProgressWriter, progressRef } from "./lib/progressDigest.js";
@@ -31,7 +32,7 @@ import { guessReminderOpen, myReminders, replyReminder } from "./lib/reminders.j
 import { TO_MANITO_MAX, deadlinePassed, weekDeadline } from "./lib/constants.js";
 import { LATE_SLOT, lateLabel } from "./lib/late.js";
 
-const AppCtx = createContext(null);
+export const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
 
 function useHashTab(fallback) {
@@ -44,7 +45,7 @@ function useHashTab(fallback) {
   return [tab, (t) => (window.location.hash = t)];
 }
 
-function defaultAvatar(pid) {
+export function defaultAvatar(pid) {
   let h = 0;
   for (const ch of pid || "") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return h % AVATARS.length;
@@ -101,6 +102,8 @@ function clearHash() {
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
+const OPEN_RECAP_KEY = typeof window === "undefined" ? null : openKeyFrom(window.location.search);
+
 export default function App() {
   const [user, setUser] = useState(undefined);
   const [leaving, setLeaving] = useState(false);
@@ -130,6 +133,8 @@ export default function App() {
       </main>
     );
   }
+  // 로그인 없이 보는 결산 영상: 주소에 ?recap=열쇠 가 있으면 로그인 여부와 상관없이 그 화면만 보인다(lib/openRecap.js)
+  if (OPEN_RECAP_KEY) return <OpenRecap k={OPEN_RECAP_KEY} />;
   if (user === undefined || leaving) return <Loading text={leaving ? "로그아웃하는 중" : undefined} />;
   if (!user) return <Login />;
   // 사람이 바뀌면 key가 바뀌어 아래 상태(구독·화면)를 통째로 새로 만든다. 직전 사람의 이름·데이터가 남지 않는다.
