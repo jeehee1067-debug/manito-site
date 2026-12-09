@@ -139,6 +139,39 @@ const SHOTS = process.env.LATE_SHOTS || path.join(__dirname, "shots", "late");
     console.log("  가나 '완료함' → 닫아도 완료는 그대로 / 마바: 열면 칸이 열리고 닫으면 다시 '마감됐어요'");
   }
 
+  step("이미 완료한 다라에게 '쪽지 더 보내기'만 열어 주기 → 다라가 대상에게 쪽지를 더 보냄 → 닫으면 다시 못 보냄");
+  {
+    const d = u["다라"];
+    await H.tab(d, "내 미션"); // 다라가 가나의 대상이었으면 위에서 추리 보드로 옮겨 가 있다
+    const done = H.panel(d, `${W3}: 올해의 칭찬 한 줄 ✔`);
+    await done.waitFor();
+    assert.equal(await done.getByRole("button", { name: "쪽지 더 보내기" }).count(), 0, "열어 주기 전에는 쪽지를 더 보낼 수 없다");
+    await panel.getByLabel(/이미 완료한 사람에게/).check();
+    assert.deepEqual((await panel.locator("select option").allInnerTexts()).slice(1), ["가나", "다라"], "체크하면 3주차를 완료한 사람만");
+    await panel.locator("select").selectOption({ label: "다라" });
+    await panel.getByPlaceholder('확인: "다라" 입력').fill("다라");
+    await panel.getByRole("button", { name: /까지 열어 주기$/ }).click();
+    await panel.getByText(/다라님에게 3주차 "쪽지 더 보내기"를 .*까지 열어 줬어요/).waitFor();
+    assert.ok(dialogs.some((x) => x.includes('다라님에게만 3주차 "쪽지 더 보내기"를') && x.includes("완료 표시와 응모권은 달라지지 않아요")), "확인창");
+    await panel.locator("li", { hasText: "다라" }).getByText("완료함 · 쪽지 더 보내기 열려 있음").waitFor();
+    await done.getByText(/"쪽지 더 보내기"를 .*까지 나에게만 따로 열어 줬어요/).waitFor();
+    await done.getByRole("button", { name: "쪽지 더 보내기" }).click();
+    await done.locator("textarea").fill("송년회 전에 한마디 더 보내요. 3주 동안 즐거웠어요!");
+    await done.getByRole("button", { name: "쪽지 보내기" }).click();
+    await done.getByText(/에게 쪽지를 보냈어요\./).waitFor();
+    await done.screenshot({ path: path.join(SHOTS, "05-notes-only.png") });
+    await H.tab(d, "규칙");
+    await d.locator(".reminder-bar p", { hasText: "나에게만 따로 열어 줬어요" }).waitFor();
+    assert.match(await d.locator(".reminder-bar p", { hasText: "나에게만 따로 열어 줬어요" }).innerText(), /3주차 "쪽지 더 보내기"를 .*까지 나에게만 따로 열어 줬어요/);
+    const t = u[target["다라"]];
+    await H.tab(t, "추리 보드");
+    await t.getByText("송년회 전에 한마디 더 보내요. 3주 동안 즐거웠어요!").first().waitFor();
+    await panel.locator("li", { hasText: "다라" }).getByRole("button", { name: "닫기" }).click();
+    await H.tab(d, "내 미션");
+    await done.getByRole("button", { name: "쪽지 더 보내기" }).waitFor({ state: "detached" });
+    console.log(`  다라(완료함): 쪽지 더 보내기만 열림 → 대상 ${target["다라"]} 화면에 쪽지 도착 → 닫으면 버튼이 사라짐`);
+  }
+
   console.log("콘솔 오류·경고", errs.length, "건"); errs.slice(0, 5).forEach((e) => console.log("  ", e));
   await b.close();
   if (errs.length) process.exit(1);

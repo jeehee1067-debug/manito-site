@@ -613,6 +613,11 @@ function Slot({ slot, myPid, receiverPid, receiverName, code, choice, done, note
             </p>
           )}
           {thanks && <Dialogue speaker={receiverName}>{thanks}</Dialogue>}
+          {open && lateOpen && (
+            <p className="small deadline-line">
+              ⏰ 운영진이 {slot}주차 <b>"쪽지 더 보내기"</b>를 <b>{deadline}까지</b> 나에게만 따로 열어 줬어요. 그 뒤에는 보낼 수 없어요. (응모권은 달라지지 않아요.)
+            </p>
+          )}
           {open && <MoreNotes slot={slot} myPid={myPid} receiverPid={receiverPid} receiverName={receiverName} code={code} sent={notes} showCode={!redeemed} />}
         </div>
       )}

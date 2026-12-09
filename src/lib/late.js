@@ -32,6 +32,12 @@ export function lateCandidates(rows, joined) {
   return rows.filter((r) => !r.left && joined.has(r.giverPid) && r.slots?.[LATE_SLOT]?.done !== true);
 }
 
+// 이미 3주차를 완료한 사람(사용자가 정함, 12/9: 완료한 참여자가 대상에게 쪽지를 더 보내고 싶어 해서 — "열어줄 수 있어?").
+// 열어 주면 그 사람은 정한 시각까지 3주차 칸의 "쪽지 더 보내기"만 쓴다(완료 표시·응모권은 그대로, 주차마다 5건 한도도 그대로). 보안 규칙은 그대로(missionTime())
+export function lateNoteCandidates(rows, joined) {
+  return rows.filter((r) => !r.left && joined.has(r.giverPid) && r.slots?.[LATE_SLOT]?.done === true);
+}
+
 // 운영 화면 목록의 상태: "done" 완료함 / "open" 열려 있음 / "over" 시각이 지남
 export function lateState(untilMs, done, now = Date.now()) {
   return done ? "done" : untilMs > now ? "open" : "over";

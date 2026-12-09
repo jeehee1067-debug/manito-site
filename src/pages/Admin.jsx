@@ -31,7 +31,7 @@ import { saveFile } from "../lib/saveFile.js";
 import ResultSheet from "./ResultSheet.jsx";
 import { DELETE as HO_DELETE, planHandover, planUndo } from "../lib/handoverPlan.js";
 import { proxyCandidates, proxyItems, proxyState, withProxy } from "../lib/proxyRedeem.js";
-import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateLabel, lateState, lateUntilProblem } from "../lib/late.js";
+import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateNoteCandidates, lateLabel, lateState, lateUntilProblem } from "../lib/late.js";
 
 // Firestore 배치는 500건 제한이라 나눠서 커밋한다.
 async function commitInChunks(ops) {
@@ -2104,6 +2104,7 @@ function LateOpen() {
   const [pick, setPick] = useState("");
   const [until, setUntil] = useState(() => msToLocalInput(defaultLateUntil()));
   const [typed, setTyped] = useState("");
+  const [notesOnly, setNotesOnly] = useState(false); // 이미 완료한 사람에게 "쪽지 더 보내기"만 열어 주기
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [, setTick] = useState(0);
@@ -2111,7 +2112,7 @@ function LateOpen() {
   if (!isOwner || !ready || !roster || !opened) return null;
   const weekOk = (config.week || 1) === LATE_SLOT;
   const joined = new Set(roster.filter((r) => r.uid && !r.dropout).map((r) => r.pid));
-  const candidates = lateCandidates(rows, joined).sort((a, b) => nameOf(a.giverPid).localeCompare(nameOf(b.giverPid), "ko"));
+  const candidates = (notesOnly ? lateNoteCandidates : lateCandidates)(rows, joined).sort((a, b) => nameOf(a.giverPid).localeCompare(nameOf(b.giverPid), "ko"));
   const doneOf = (pid) => rows.find((r) => r.giverPid === pid && !r.left)?.slots?.[LATE_SLOT]?.done === true;
   const name = pick ? nameOf(pick) : "";
   const untilMs = localInputToMs(until) || 0;
@@ -2120,11 +2121,16 @@ function LateOpen() {
   async function open() {
     if (!pick || problem) return;
     if (typed.trim() !== name) { setMsg(`확인을 위해 이름 "${name}"을(를) 그대로 적어 주세요.`); return; }
-    if (!window.confirm(`${name}님에게만 ${LATE_SLOT}주차 미션을 ${lateLabel(untilMs)}까지 열어 줄까요?\n\n· 그 시각 전까지 ${name}님은 카드를 고르고 완료를 알릴 수 있어요. 다른 사람과 다른 주차는 그대로 닫혀 있어요.\n· ${name}님께 직접 알려 주세요(사이트를 열어야 안내가 보여요).`)) return;
+    const ask = notesOnly
+      ? `${name}님에게만 ${LATE_SLOT}주차 "쪽지 더 보내기"를 ${lateLabel(untilMs)}까지 열어 줄까요?\n\n· ${name}님은 이미 ${LATE_SLOT}주차를 완료했어요. 그 시각 전까지 내 대상에게 쪽지를 더 보낼 수 있어요(${LATE_SLOT}주차에 5건까지, 이미 보낸 것 포함). 완료 표시와 응모권은 달라지지 않아요.\n· 다른 사람과 다른 주차는 그대로 닫혀 있어요.\n· ${name}님께 직접 알려 주세요(사이트를 열어야 안내가 보여요).`
+      : `${name}님에게만 ${LATE_SLOT}주차 미션을 ${lateLabel(untilMs)}까지 열어 줄까요?\n\n· 그 시각 전까지 ${name}님은 카드를 고르고 완료를 알릴 수 있어요. 다른 사람과 다른 주차는 그대로 닫혀 있어요.\n· ${name}님께 직접 알려 주세요(사이트를 열어야 안내가 보여요).`;
+    if (!window.confirm(ask)) return;
     setBusy(true); setMsg("");
     try {
       await setDoc(doc(db, "lateOpen", pick), { slot: LATE_SLOT, until: Timestamp.fromMillis(untilMs), at: serverTimestamp() });
-      setMsg(`${name}님에게 ${LATE_SLOT}주차 미션을 ${lateLabel(untilMs)}까지 열어 줬어요. ${name}님께 사이트의 "내 미션"에서 하면 된다고 직접 알려 주세요.`);
+      setMsg(notesOnly
+        ? `${name}님에게 ${LATE_SLOT}주차 "쪽지 더 보내기"를 ${lateLabel(untilMs)}까지 열어 줬어요. ${name}님께 사이트의 "내 미션" ${LATE_SLOT}주차 칸에서 보내면 된다고 직접 알려 주세요.`
+        : `${name}님에게 ${LATE_SLOT}주차 미션을 ${lateLabel(untilMs)}까지 열어 줬어요. ${name}님께 사이트의 "내 미션"에서 하면 된다고 직접 알려 주세요.`);
       setPick(""); setTyped("");
     } catch (e) {
       setMsg(e?.code === "permission-denied"
@@ -2149,6 +2155,10 @@ function LateOpen() {
   }
 
   const STATE = { done: "완료함", open: "열려 있음", over: "시각이 지나 닫힘" };
+  const stateText = (x) => {
+    const st = lateState(x.until, doneOf(x.pid));
+    return st === "done" && x.until > Date.now() ? "완료함 · 쪽지 더 보내기 열려 있음" : STATE[st];
+  };
   const list = Object.entries(opened).map(([pid, d]) => ({ pid, until: d.until?.toMillis?.() || 0 })).sort((a, b) => a.until - b.until);
   return (
     <Panel title="미션 늦게 열어 주기 (한 사람)">
@@ -2160,8 +2170,12 @@ function LateOpen() {
       {!weekOk && <p className="error small">{LATE_SLOT}번째 주가 열린 적이 없어 열어 줄 수 없어요.</p>}
       {weekOk && (
         <>
+          <label className="check">
+            <input type="checkbox" checked={notesOnly} onChange={(e) => { setNotesOnly(e.target.checked); setPick(""); setTyped(""); setMsg(""); }} />
+            이미 완료한 사람에게 "쪽지 더 보내기"만 열어 주기 (대상에게 쪽지를 더 보내고 싶다는 사람용. 완료 표시·응모권은 그대로)
+          </label>
           <label className="stack">
-            <span className="panel-label">아직 완료하지 않은 사람</span>
+            <span className="panel-label">{notesOnly ? "이미 완료한 사람" : "아직 완료하지 않은 사람"}</span>
             <select className="pk-input" value={pick} onChange={(e) => { setPick(e.target.value); setTyped(""); setMsg(""); }} aria-label="미션을 열어 줄 사람">
               <option value="">사람 고르기 ({candidates.length}명)</option>
               {candidates.map((r) => <option key={r.giverPid} value={r.giverPid}>{nameOf(r.giverPid)}</option>)}
@@ -2186,10 +2200,9 @@ function LateOpen() {
           <p className="panel-label">열어 준 사람 {list.length}명</p>
           <ul className="plain small">
             {list.map((x) => {
-              const st = lateState(x.until, doneOf(x.pid));
               return (
                 <li key={x.pid}>
-                  <b>{nameOf(x.pid)}</b> · {lateLabel(x.until)}까지 · {STATE[st]}{" "}
+                  <b>{nameOf(x.pid)}</b> · {lateLabel(x.until)}까지 · {stateText(x)}{" "}
                   <button type="button" className="text-btn" disabled={busy} onClick={() => close(x.pid)}>닫기</button>
                 </li>
               );
