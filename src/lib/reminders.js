@@ -55,6 +55,7 @@ export function myReminders({ inbox = [], mine = null, missions = null, week = 1
  *   (상태 sent, 그리고 사이트가 전달한 칭찬 카드 auto — 마니또 쪽은 인정되지만 대상 본인의 인증 응모권은 인증해야 생긴다.
  *    "받은 게 없어요"로 신고했거나 운영자가 확인한 주차는 넣지 않는다)
  * kind "mission": 지금 열린 주차를 아직 완료하지 않은 마니또(지난 주차는 마감이라 넣지 않는다)
+ * kind "guess": 최종 지목을 아직 하지 않은 사람(짝 현황의 guessPid가 없는 대상. 짝을 이어 붙여 빠진 사람의 줄은 뺀다). slots는 빈 배열
  * 가입 안 한 사람과 중도 이탈로 표시한 사람은 뺀다.
  * 반환 [{ pid, name, email, slots: [주차] }] (이름순)
  */
@@ -63,6 +64,10 @@ export function reminderTargets(rows = [], roster = [], { kind, week = 1 }) {
   const slotsOf = new Map();
   const add = (pid, slot) => slotsOf.set(pid, [...(slotsOf.get(pid) || []), slot]);
   for (const row of rows) {
+    if (kind === "guess") {
+      if (!row.left && row.receiverPid && !row.guessPid && !slotsOf.has(row.receiverPid)) slotsOf.set(row.receiverPid, []);
+      continue;
+    }
     for (const [k, s] of Object.entries(row.slots || {})) {
       const slot = Number(k);
       if (slot > week) continue;
@@ -79,9 +84,26 @@ export function reminderTargets(rows = [], roster = [], { kind, week = 1 }) {
 
 /**
  * 재촉 메일 제목·본문(받는 사람 모두에게 같은 글 — 숨은 참조로 한 번에 보내므로 누구의 마니또인지·몇 주차인지 적지 않는다).
- * url: 사이트 주소, deadline: 지금 열린 주차의 미션 마감("11/24(화) 11:00", constants.js weekDeadline)
+ * url: 사이트 주소, deadline: 지금 열린 주차의 미션 마감("11/24(화) 11:00", constants.js weekDeadline). kind "guess"는 최종 지목 마감(GUESS_DUE.label)
  */
 export function reminderMessage({ kind, url, deadline }) {
+  if (kind === "guess") {
+    return {
+      subject: `[S1FA 마니또] 최종 지목을 아직 안 하셨어요${deadline ? ` (${deadline}까지)` : ""}`,
+      body: [
+        "안녕하세요! 내 마니또가 누구인지 고르는 \"최종 지목\"을 아직 하지 않으셔서 안내드려요.",
+        "",
+        ...(deadline ? [`▶ 최종 지목은 ${deadline}까지 받아요. 그 전에 꼭 지목해 주세요.`] : []),
+        "▶ 사이트 → \"추리 보드\" → 용의자 보드 아래 \"최종 지목\"에서 내 마니또라고 생각하는 사람을 고르고 \"이 사람으로 지목\"을 눌러 주세요. 1분이면 돼요.",
+        `▶ 사이트: ${url}`,
+        "",
+        "- 맞히면 응모권 +1장이에요. 지목하지 않으면 정답 응모권이 없어요(틀려도 깎이는 것은 없어요).",
+        "- 마지막 단서로 내 마니또의 파트가 공개돼 있어요. 마감 전까지는 바꿀 수 있어요.",
+        "- 받은 미션 인증·카드 확인도 최종 지목과 함께 닫혀요. 아직 안 한 것이 있으면 같이 해 주세요.",
+        "(아직 지목하지 않은 분들께 함께 보내는 안내예요. 누가 마니또인지는 운영진만 알아요.)",
+      ].join("\n"),
+    };
+  }
   if (kind === "verify") {
     return {
       subject: "[S1FA 마니또] 받은 미션 인증을 기다리고 있어요",

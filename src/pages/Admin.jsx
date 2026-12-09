@@ -305,7 +305,7 @@ function AdminFull() {
     }
     // 미션 시작 전: 가입 안 한 사람이 있으면 그 사람의 마니또는 인증을 받을 수 없어 미션 응모권이 0장이 된다.
     const unjoined = phase === PHASE.SETUP && fullRoster ? fullRoster.filter((r) => !r.uid) : [];
-    // 최종 지목은 안내한 시각(12/8 밤 12시)까지는 받아야 한다: 그 전에 마감하려 하면 한 번 더 알린다(이 기기 시계 기준)
+    // 최종 지목은 안내한 시각(GUESS_DUE, 12/9 낮 12시)까지는 받아야 한다: 그 전에 마감하려 하면 한 번 더 알린다(이 기기 시계 기준)
     const early = phase === PHASE.GUESSING && !guessDuePassed()
       ? `\n\n⚠ 최종 지목은 ${GUESS_DUE.label}까지 받는다고 안내했어요. 아직 그 전이에요. 지금 마감하면 아직 지목하지 않은 사람은 지목할 수 없고, 받은 미션 인증·카드 확인도 바로 닫혀요.`
       : "";
@@ -364,7 +364,7 @@ function AdminFull() {
       {phase < PHASE.REVEAL && (
         <Panel title="다음 단계로 넘기기">
           <p className="small">지금 <b>{PHASES[phase]}</b> → 다음 <b>{PHASES[phase + 1]}</b>. 넘기면 되돌릴 수 없어요. 누르면 무엇이 바뀌는지 확인창이 한 번 더 나와요.</p>
-          {phase === PHASE.GUESSING && <p className="small note">최종 지목은 <b>{GUESS_DUE.label}</b> 마감으로 참여자에게 안내했어요(규칙 탭·추리 보드·내 미션). <b>그 시각이 지나도 저절로 닫히지 않고 계속 받아요</b>(참여자 화면에는 "마감 시각이 지났어요. 곧 닫히니 지금 지목해 주세요"가 보여요). 아침에 지목 안 한 사람이 있으면 연장한다고 알리고(운영 화면 "공지"에 적으면 모두의 맨 위에 보여요), 다 받은 뒤에 눌러 주세요. 지목 안 한 사람은 "짝 현황"에서 볼 수 있어요.</p>}
+          {phase === PHASE.GUESSING && <p className="small note">최종 지목은 <b>{GUESS_DUE.label}</b> 마감으로 참여자에게 안내했어요(규칙 탭·추리 보드·내 미션). <b>그 시각이 지나도 저절로 닫히지 않고 계속 받아요</b>(참여자 화면에는 "마감 시각이 지났어요. 곧 닫히니 지금 지목해 주세요"가 보여요). 지목 안 한 사람에게는 "재촉 메일"의 "최종 지목 안 한 사람"으로 안내를 보내고(운영 화면 "공지"에 적으면 모두의 맨 위에 보여요), 다 받은 뒤에 눌러 주세요. 지목 안 한 사람은 "최종 지목 중" 패널과 "짝 현황"에서 볼 수 있어요.</p>}
           <button className="pk-btn red" onClick={advance}>다음 단계로: {PHASES[phase + 1]}</button>
           {stepMsg && <p className="error" role="alert">{stepMsg}</p>}
         </Panel>

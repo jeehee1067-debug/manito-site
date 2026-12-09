@@ -284,7 +284,7 @@ const step = (s) => console.log("▶", s);
       assert.match(prizeRows[4], /^5등 응모권 추첨 6명, 3만원권 /);
       assert.match(prizeRows[5], /^6등 응모권 추첨 15명, 1만원 커피 쿠폰 /);
       assert.equal(await panel(page, "상품과 추첨").getByText("추후 공지").count(), 0, "추후 공지인 상이 없다");
-      await panel(page, "단서와 최종 지목").getByText("최종 지목은 12/8(화) 밤 12시(자정)까지").waitFor();
+      await panel(page, "단서와 최종 지목").getByText("최종 지목은 12/9(수) 낮 12시까지").waitFor();
       assert.equal(await shown(page).getByText("사이트 관리 계정").count(), 0, "사이트 관리 계정 설명은 지웠다");
     }
     assert.equal(await shown(page).getByText("투표").count(), 0, "규칙 탭에 '투표' 글자 없음(투표는 없앰)");
@@ -1065,6 +1065,22 @@ const step = (s) => console.log("▶", s);
     if (p.name === "가나") await shot(page, "detective-hint");
   }
   await panel(admin, `최종 지목 중 (안 한 사람 ${notGuessed}명)`).waitFor();
+  {
+    // 재촉 메일: 최종 지목 단계에는 "최종 지목 안 한 사람"에게 보낼 수 있다(받는 사람 = 지목 안 한 한 명, 본문에 마감 시각·이름 없음)
+    const rm = panel(admin, "재촉 메일");
+    await rm.getByRole("button", { name: `최종 지목 안 한 사람 ${notGuessed}명` }).click();
+    assert.match(await rm.locator("h2").innerText(), new RegExp(`받는 사람 ${notGuessed}명`));
+    assert.ok((await rm.getByLabel("받는 사람 주소").inputValue()).startsWith(`${PEOPLE.find((x) => x.name === "카타").id.split("@")[0]}@`));
+    assert.equal((await rm.locator(".reminder-who").innerText()).trim(), "받는 사람: 카타");
+    assert.ok((await rm.getByLabel("메일 제목").inputValue()).includes("최종 지목을 아직 안 하셨어요 (12/9(수) 낮 12시까지)"));
+    const gBody = await rm.getByLabel("메일 본문").inputValue();
+    assert.ok(gBody.includes('"이 사람으로 지목"') && gBody.includes("12/9(수) 낮 12시까지"), gBody);
+    for (const x of PEOPLE) assert.ok(!gBody.includes(x.name), "본문에 이름 없음");
+    assert.equal(await rm.getByRole("button", { name: /미션 안 한 마니또/ }).count(), 0, "최종 지목 단계에는 미션 재촉이 없다");
+    await rm.scrollIntoViewIfNeeded();
+    await rm.screenshot({ path: `${SHOT}reminder-guess.png` });
+    console.log("  재촉 메일(최종 지목 단계): 최종 지목 안 한 사람 1명(카타), 제목·본문에 12/9(수) 낮 12시, 본문에 이름 없음");
+  }
   {
     const t = await pairTable();
     for (const g of Object.keys(target)) {
