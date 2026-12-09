@@ -26,7 +26,7 @@ import ClueFixAnnounce from "./pages/ClueFixAnnounce.jsx";
 import StageBar from "./pages/StageBar.jsx";
 import { Garland, XmasFooter } from "./xmas.jsx";
 import { Icon, TAB_ICON } from "./icons.jsx";
-import { Giver, Panel } from "./ui.jsx";
+import { Giver, Panel, Target } from "./ui.jsx";
 import { guessReminderOpen, myReminders, replyReminder } from "./lib/reminders.js";
 import { TO_MANITO_MAX, deadlinePassed, weekDeadline } from "./lib/constants.js";
 import { LATE_SLOT, lateLabel } from "./lib/late.js";
@@ -198,7 +198,9 @@ function ReminderBar({ myPid, config, inbox, current, go, modNew = 0, crowd = nu
   const showMod = modNew > 0 && current !== "detective";
   // 운영진이 나에게만 3주차 미션을 늦게 열어 줬고 아직 완료하지 않았을 때(미션 늦게 열어 주기, lib/late.js)
   const showLate = late > 0 && missions != null && missions.done?.[LATE_SLOT] !== true && current !== "mission";
-  if (closed || (!showDo && !showVerify && !showMod && !showGuess && !showReply && !showLate)) return null;
+  // 이미 완료한 사람에게 "쪽지 더 보내기"만 열어 준 경우(운영 화면의 체크 칸)
+  const showLateNote = late > 0 && missions != null && missions.done?.[LATE_SLOT] === true && current !== "mission";
+  if (closed || (!showDo && !showVerify && !showMod && !showGuess && !showReply && !showLate && !showLateNote)) return null;
   const weeks = (list) => list.map((s) => `${s}주차`).join("·");
   return (
     <div className="reminder-bar" role="status">
@@ -217,6 +219,12 @@ function ReminderBar({ myPid, config, inbox, current, go, modNew = 0, crowd = nu
         {showLate && (
           <p>
             운영진이 <b>{LATE_SLOT}주차 미션</b>을 <b>{lateLabel(late)}까지</b> 할 수 있게 나에게만 따로 열어 줬어요(나는 <Giver>마니또</Giver>). 그 뒤에는 할 수 없어요.{" "}
+            <button type="button" className="text-btn" onClick={() => go("mission")}>내 미션으로 가기</button>
+          </p>
+        )}
+        {showLateNote && (
+          <p>
+            운영진이 <b>{LATE_SLOT}주차 "쪽지 더 보내기"</b>를 <b>{lateLabel(late)}까지</b> 나에게만 따로 열어 줬어요(나는 <Giver>마니또</Giver>). 내 <Target>대상</Target>에게 쪽지를 더 보낼 수 있어요.{" "}
             <button type="button" className="text-btn" onClick={() => go("mission")}>내 미션으로 가기</button>
           </p>
         )}

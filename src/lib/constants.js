@@ -1,7 +1,7 @@
 export const PHASES = ["준비", "미션 진행", "최종 지목", "마감", "집계", "공개"];
 // 마감(3): 지목까지 끝나고 집계를 기다리는 단계. 예전에는 투표 단계였다(투표는 없앴고, 단계는 한 칸씩만 넘어가므로 번호는 그대로 둔다)
 // 화면 코드 버전(배포할 때마다 올린다). 발표 화면이 이 값을 public/stage.build에 남기고, 더 예전 코드로 열려 있는 휴대폰은 맨 위 줄에 "새로 고침"을 보인다(StageBar).
-export const APP_BUILD = 2026120905;
+export const APP_BUILD = 2026120906;
 export const PHASE = { SETUP: 0, RUNNING: 1, GUESSING: 2, CLOSED: 3, SCORING: 4, REVEAL: 5 };
 
 export const REVIEW_MIN = 20;

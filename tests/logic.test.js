@@ -2506,7 +2506,7 @@ test("결과 한눈에 표: 사람마다 짝·지목·응모권 내역·상, 합
 });
 
 // ── 미션 늦게 열어 주기(lib/late.js, 규칙 20261208) ──
-import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateLabel, lateState, lateUntilProblem } from "../src/lib/late.js";
+import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateLabel, lateNoteCandidates, lateState, lateUntilProblem } from "../src/lib/late.js";
 
 test("늦게 열어 주기: 끝나는 시각 기본값·글자·확인, 고를 사람, 상태", () => {
   const at = (h, m) => new Date(2026, 11, 8, h, m, 0, 0).getTime();
@@ -2526,6 +2526,7 @@ test("늦게 열어 주기: 끝나는 시각 기본값·글자·확인, 고를 �
     { giverPid: "d", left: false, slots: { 3: { done: false } } }, // 가입 안 함
   ];
   assert.deepEqual(lateCandidates(rows, new Set(["a", "b", "c"])).map((r) => r.giverPid), ["a"]);
+  assert.deepEqual(lateNoteCandidates(rows, new Set(["a", "b", "c"])).map((r) => r.giverPid), ["b"], "쪽지 더 보내기만: 완료한 사람만");
   assert.equal(lateState(at(23, 59), false, now), "open");
   assert.equal(lateState(at(12, 0), false, now), "over");
   assert.equal(lateState(at(12, 0), true, now), "done");
