@@ -95,7 +95,8 @@ const fsVal = (v) => ("stringValue" in v ? v.stringValue : "integerValue" in v ?
   : "nullValue" in v ? null : "arrayValue" in v ? (v.arrayValue.values || []).map(fsVal) : "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, fsVal(x)])) : v.timestampValue ?? null);
 const readDoc = async (path) => { const d = await (await fetch(`${FS}/${path}`, { headers: { Authorization: "Bearer owner" } })).json(); return Object.fromEntries(Object.entries(d.fields || {}).map(([k, v]) => [k, fsVal(v)])); };
 // 에뮬레이터에 직접 쓰기(관리자 권한, 보안 규칙을 거치지 않는다 — 화면으로 만들기 번거로운 준비 자료에만 쓴다). 글자·정수·참거짓·Date만
-const toFs = (v) => (v instanceof Date ? { timestampValue: v.toISOString() } : typeof v === "boolean" ? { booleanValue: v } : typeof v === "number" ? { integerValue: String(v) } : { stringValue: String(v) });
+const toFs = (v) => (v instanceof Date ? { timestampValue: v.toISOString() } : typeof v === "boolean" ? { booleanValue: v } : typeof v === "number" ? { integerValue: String(v) }
+  : v && typeof v === "object" ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toFs(x)])) } } : { stringValue: String(v) });
 const writeDoc = async (path, data) => {
   const r = await fetch(`${FS}/${path}`, { method: "PATCH", headers: { Authorization: "Bearer owner", "Content-Type": "application/json" }, body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toFs(v)])) }) });
   if (!r.ok) throw new Error(`writeDoc ${path}: ${r.status}`);

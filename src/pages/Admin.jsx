@@ -29,6 +29,7 @@ import { handoverItems } from "../lib/handover.js";
 import { saveFile } from "../lib/saveFile.js";
 import ResultSheet from "./ResultSheet.jsx";
 import { DELETE as HO_DELETE, planHandover, planUndo } from "../lib/handoverPlan.js";
+import { FALLBACK_WEEK, GUESS_SRC_LABEL, finalGuessAdds, finalGuessRecord, guessSources, withFinalGuess } from "../lib/finalGuess.js";
 import { proxyAngelCandidates, proxyAngelItems, proxyAngelState, proxyCandidates, proxyItems, proxyState, withProxy, withProxyAngel } from "../lib/proxyRedeem.js";
 import { LATE_MAX_HOURS, LATE_SLOT, defaultLateUntil, lateCandidates, lateNoteCandidates, lateLabel, lateState, lateUntilProblem } from "../lib/late.js";
 
@@ -119,6 +120,25 @@ function useProxyAngel() {
   return items;
 }
 
+// 최종 지목 보완 기록(meta/finalGuess, lib/finalGuess.js): 3주차 추측 반영 여부와 운영자가 대신 입력한 최종 지목. 불러오기 전에는 null.
+function useFinalGuess() {
+  const [rec, setRec] = useState(null);
+  useEffect(() => onSnapshot(doc(db, "meta", "finalGuess"), (s) => setRec(finalGuessRecord(s.exists() ? s.data() : null)), () => setRec(finalGuessRecord(null))), []);
+  return rec;
+}
+// 최종 지목 보완이 보는 사람 목록(집계 calcAll의 people과 같은 기준: 가입했고 중도 이탈이 아닌 사람만 반영)
+const guessPeople = (roster) => roster.map((r) => ({ pid: r.pid, joined: Boolean(r.uid), dropout: Boolean(r.dropout) }));
+// 주차별 추측은 3주차 추측을 최종 지목으로 반영할 때만 읽는다(on이 꺼져 있으면 {} — 읽지 않는다)
+function useMidGuessesIf(on) {
+  const [map, setMap] = useState(null);
+  useEffect(() => {
+    if (!on) { setMap({}); return undefined; }
+    setMap(null);
+    return onSnapshot(collection(db, "midGuesses"), (s) => setMap(Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))), () => setMap({}));
+  }, [on]);
+  return map;
+}
+
 // 짝 현황: 마니또별 주차 상태와 지목. "짝 현황" 표와 "받은 게 없어요 확인" 표가 같이 쓴다.
 function usePairs() {
   const assignments = useColl("assignments");
@@ -130,7 +150,15 @@ function usePairs() {
   const redemptions = useMemo(() => (ownRedemptions && proxy ? withProxy(ownRedemptions, proxy) : null), [ownRedemptions, proxy]);
   const reports = useColl("reports");
   const verdicts = useColl("verdicts");
-  const guesses = useColl("guesses");
+  const ownGuesses = useColl("guesses");
+  // 최종 지목 보완(운영자가 대신 입력·3주차 추측 반영)도 지목으로 본다(집계 calcAll과 같은 기준, lib/finalGuess.js)
+  const finalRec = useFinalGuess();
+  const fallbackMid = useMidGuessesIf(Boolean(finalRec?.week3));
+  const pairRoster = useFullRoster();
+  const guesses = useMemo(
+    () => (ownGuesses && finalRec && fallbackMid && pairRoster ? withFinalGuess(ownGuesses, finalRec, fallbackMid, guessPeople(pairRoster)) : null),
+    [ownGuesses, finalRec, fallbackMid, pairRoster],
+  );
   const deliveries = useColl("deliveries");
   const handover = useHandover();
   const ready = [assignments, giverCodes, missions, redemptions, reports, verdicts, guesses, deliveries, handover].every(Boolean);
@@ -346,6 +374,7 @@ function AdminFull() {
       {phase === PHASE.SETUP && <Setup />}
       {phase === PHASE.RUNNING && <Running />}
       {phase === PHASE.GUESSING && <GuessStatus />}
+      {phase >= PHASE.CLOSED && phase <= PHASE.SCORING && <FinalGuessFix />}
       {phase >= PHASE.RUNNING && phase <= PHASE.GUESSING && <Reminders />}
       {phase >= PHASE.RUNNING && phase <= PHASE.CLOSED && <Unresolved />}
       {phase >= PHASE.RUNNING && <Angels />}
@@ -1205,6 +1234,157 @@ function GuessStatus() {
           </tbody>
         </table>
       </div>
+    </Panel>
+  );
+}
+
+// 최종 지목 보완(사용자가 정함, 12/9: 마감 뒤 "한 사람 추가로 열어 주고, 최종 지목을 못 한 사람은 3주차 추측이 있으면 그 결과를 반영").
+// 보안 규칙상 최종 지목(guesses)은 최종 지목 단계에 본인만 쓰고 단계는 되돌릴 수 없어서, 문서를 만들지 않고 운영자만 읽고 쓰는
+// meta/finalGuess에 적는다(보안 규칙 변경 없음 — "인증 대신 하기"와 같은 방식. "처음 운영자만"은 화면이 지킨다).
+// 먼저인 순서: 본인이 직접 한 지목 → 운영자가 대신 입력한 것 → 3주차 추측(켰을 때만). 집계(calcAll)와 짝 현황(usePairs)이 lib/finalGuess.js로 더한다.
+function FinalGuessFix() {
+  const { config, user } = useApp();
+  const isOwner = useIsOwner();
+  const roster = useFullRoster();
+  const own = useColl("guesses");
+  const mid = useColl("midGuesses");
+  const assignments = useColl("assignments");
+  const rec = useFinalGuess();
+  const [who, setWho] = useState("");
+  const [target, setTarget] = useState("");
+  const [typed, setTyped] = useState("");
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  if (!isOwner || !roster || !own || !mid || !assignments || !rec) return null;
+  const nameOfPid = (pid) => roster.find((r) => r.pid === pid)?.name || "(알 수 없음)";
+  const people = guessPeople(roster);
+  const active = roster.filter((r) => r.uid && !r.dropout).sort(byPartThenName);
+  const noGuess = active.filter((r) => !own[r.pid]?.guessPid);
+  // 지금 짝에서 나를 맡은 마니또(맞혔는지 보여 주려고)
+  const manitoOf = Object.fromEntries(Object.entries(assignments).map(([g, a]) => [a.receiverPid, g]));
+  const hit = (pid, g) => Boolean(g) && manitoOf[pid] === g;
+  // 3주차 추측을 켰을 때 반영될 사람(대신 입력한 사람은 그것이 먼저라 빠진다)
+  const week3 = finalGuessAdds(own, { ...rec, week3: true }, mid, people).filter((x) => x.src === "week3");
+  const week3Hit = week3.filter((x) => hit(x.pid, x.guessPid));
+  const applied = finalGuessAdds(own, rec, mid, people);
+  const still = noGuess.filter((r) => !applied.some((x) => x.pid === r.pid));
+  const list = Object.entries(rec.items).sort((a, b) => a[1].at - b[1].at);
+  const cur = noGuess.find((r) => r.pid === who) || null;
+  const name = cur?.name || "";
+  const ref = doc(db, "meta", "finalGuess");
+  const scored = config.phase === PHASE.SCORING;
+  const again = scored ? " 이미 집계했으면 \"다시 집계\"를 눌러야 반영돼요." : " 집계할 때 반영돼요.";
+  const effect = `맞힌 지목이면 지목한 사람에게 정답 지목 +${R.correctGuess}장이 붙고, 그 사람의 마니또는 은신 응모권 +${R.hidden}장을 받지 못해요. 틀린 지목이면 응모권은 달라지지 않아요.`;
+
+  async function setWeek3(on) {
+    const q = on
+      ? `직접 최종 지목을 하지 않은 사람 중 ${FALLBACK_WEEK}주차 추측을 남긴 ${week3.length}명의 추측을 최종 지목으로 반영할까요?\n\n· ${effect}\n· 그중 실제 마니또를 맞힌 사람은 ${week3Hit.length}명이에요.\n· 발표 화면의 지목·명탐정·숫자에도 최종 지목으로 나와요.`
+      : `${FALLBACK_WEEK}주차 추측을 최종 지목으로 반영하는 것을 끌까요? (직접 지목하지 않은 사람은 다시 "지목 안 함"으로 집계돼요.)`;
+    if (!window.confirm(q)) return;
+    setBusy(true); setMsg("");
+    try {
+      await setDoc(ref, { week3: on, week3At: Date.now(), week3By: user.uid }, { merge: true });
+      setMsg(on ? `${FALLBACK_WEEK}주차 추측을 최종 지목으로 반영해요.${again}` : `${FALLBACK_WEEK}주차 추측 반영을 껐어요.${scored ? " 이미 집계했으면 \"다시 집계\"를 눌러야 반영돼요." : ""}`);
+    } catch {
+      setMsg("저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!cur || !target) return;
+    if (typed.trim() !== name) { setMsg(`확인을 위해 이름 "${name}"을(를) 그대로 적어 주세요.`); return; }
+    if (!window.confirm(`${name}님의 최종 지목을 "${nameOfPid(target)}"(으)로 대신 입력할까요?\n\n· ${effect}\n· ${name}님에게 직접 들은 지목만 입력하세요. ${FALLBACK_WEEK}주차 추측보다 이 입력이 먼저예요.`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await setDoc(ref, { items: { [cur.pid]: { guessPid: target, at: Date.now(), by: user.uid } } }, { merge: true });
+      setMsg(`${name}님의 최종 지목을 대신 입력했어요.${again}`);
+      setWho(""); setTarget(""); setTyped("");
+    } catch {
+      setMsg("저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(pid) {
+    if (!window.confirm(`${nameOfPid(pid)}님의 최종 지목을 대신 입력한 것을 취소할까요?`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await updateDoc(ref, { [`items.${pid}`]: deleteField() });
+      setMsg(`${nameOfPid(pid)}님의 대신 입력을 취소했어요.${scored ? " 이미 집계했으면 \"다시 집계\"를 눌러야 반영돼요." : ""}`);
+    } catch {
+      setMsg("취소하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const stateOf = (pid) => (own[pid]?.guessPid ? "본인이 직접 지목함 (직접 한 지목으로 집계 — 이 기록은 쓰이지 않아요)"
+    : applied.some((x) => x.pid === pid && x.src === "proxy") ? "집계에 반영" : "쓰이지 않아요 (가입 안 함·중도 이탈이거나 명단에 없는 사람을 지목)");
+  return (
+    <Panel title={`최종 지목 보완 (직접 지목 안 한 사람 ${noGuess.length}명)`}>
+      <p className="small">
+        최종 지목은 마감됐어요(참여자는 더 지목할 수 없어요). 여기서 처음 운영자가 <b>직접 지목하지 않은 사람</b>의 최종 지목을 보완해요.
+        먼저인 순서는 <b>본인이 직접 한 지목 → 운영자가 대신 입력한 것 → {FALLBACK_WEEK}주차 추측</b>이에요. {effect}
+      </p>
+      <ul className="plain small">
+        <li>· 참여자 화면에는 표시되지 않아요. 발표 화면에서는 그 사람의 최종 지목으로 나오고, 운영자용 결과 표의 비고에 출처가 남아요.</li>
+        <li>· {scored ? <b>집계한 뒤에 바꿨으면 "다시 집계"를 눌러야 반영돼요.</b> : "집계할 때 반영돼요."} 아래 "짝 현황"의 지목 칸에도 출처가 보여요.</li>
+        <li>· 지금 보완해도 지목이 없는 사람: <b>{still.length}명</b>{still.length > 0 && shown ? ` (${still.map((r) => r.name).join(", ")})` : ""}</li>
+      </ul>
+
+      <p className="panel-label">{FALLBACK_WEEK}주차 추측을 최종 지목으로 반영 — {rec.week3 ? "켜짐" : "꺼짐"}</p>
+      <p className="small">
+        직접 지목하지 않은 사람 중 {FALLBACK_WEEK}주차 추측을 남긴 사람 <b>{week3.length}명</b> · 그중 실제 마니또를 맞힌 사람 <b>{week3Hit.length}명</b>{" "}
+        <button type="button" className="text-btn" onClick={() => setShown((v) => !v)}>{shown ? "이름 가리기" : "이름 보기"}</button>
+      </p>
+      {shown && week3.length > 0 && (
+        <ul className="plain small">
+          {week3.map((x) => <li key={x.pid}>{nameOfPid(x.pid)} → {nameOfPid(x.guessPid)} {hit(x.pid, x.guessPid) ? "✔ 정답" : "(오답)"}</li>)}
+        </ul>
+      )}
+      <div className="inline">
+        {rec.week3
+          ? <button type="button" className="pk-btn sm ghost" disabled={busy} onClick={() => setWeek3(false)}>{FALLBACK_WEEK}주차 추측 반영 끄기</button>
+          : <button type="button" className="pk-btn sm" disabled={busy || week3.length === 0} onClick={() => setWeek3(true)}>{FALLBACK_WEEK}주차 추측을 최종 지목으로 반영하기</button>}
+      </div>
+
+      <p className="panel-label">한 사람의 최종 지목 대신 입력하기</p>
+      <div className="stack tight">
+        <select className="pk-input" value={who} onChange={(e) => { setWho(e.target.value); setTarget(""); setTyped(""); setMsg(""); }} aria-label="최종 지목을 대신 입력할 사람">
+          <option value="">직접 지목하지 않은 사람 고르기 ({noGuess.length}명)</option>
+          {noGuess.map((r) => <option key={r.pid} value={r.pid}>{r.name}{rec.items[r.pid] ? " (대신 입력함 — 바꾸기)" : ""}</option>)}
+        </select>
+        {cur && (
+          <>
+            <select className="pk-input" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="그 사람이 지목한 마니또">
+              <option value="">{name}님이 지목한 사람 고르기</option>
+              {[...roster].filter((r) => r.pid !== cur.pid).sort(byPartThenName).map((r) => <option key={r.pid} value={r.pid}>{r.part ? `${r.part} · ` : ""}{r.name}</option>)}
+            </select>
+            <div className="inline">
+              <input className="pk-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`확인: "${name}" 입력`} aria-label="최종 지목을 대신 입력할 사람 이름 확인" />
+              <button type="button" className="pk-btn sm" disabled={busy || !target || typed.trim() !== name} onClick={save}>최종 지목 대신 입력</button>
+            </div>
+          </>
+        )}
+      </div>
+      {msg && <p className="note small" role="status">{msg}</p>}
+      {list.length > 0 && (
+        <>
+          <p className="panel-label">대신 입력한 최종 지목 {list.length}건</p>
+          <ul className="plain small">
+            {list.map(([pid, x]) => (
+              <li key={pid}>
+                <b>{nameOfPid(pid)}</b> → {nameOfPid(x.guessPid)} {hit(pid, x.guessPid) ? "✔ 정답" : "(오답)"} · {stateOf(pid)}{" "}
+                <button type="button" className="text-btn" disabled={busy} onClick={() => cancel(pid)}>취소</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </Panel>
   );
 }
@@ -2665,7 +2845,7 @@ function Pairs() {
                 {[1, 2, 3].map((slot) => cell(r, slot))}
                 {showGuess && (
                   <td className={r.guessPid ? (r.correct ? "st-redeemed" : "") : "st-sent"}>
-                    {r.guessPid ? `${nameOf(r.guessPid)} (${r.correct ? "정답" : "오답"})` : "지목 안 함"}
+                    {r.guessPid ? `${nameOf(r.guessPid)} (${r.correct ? "정답" : "오답"})` : "지목 안 함"}{r.guessSrc && <span className="small"> · {GUESS_SRC_LABEL[r.guessSrc]}</span>}
                   </td>
                 )}
                 {clues && (r.left ? <td className="muted">-</td> : clueCell(r))}
@@ -2996,7 +3176,7 @@ function CodeCheck() {
 // 응모권 계산에 필요한 자료를 모두 읽어 계산한다. 집계하기와 검산이 같이 쓴다.
 // awards = false(검산): 응모권만 다시 계산한다(3등·2등 동점 기준에 쓰는 공감 문서는 읽지 않는다)
 async function calcAll(roster, assignVer, { awards = true } = {}) {
-  const [assignments, giverCodes, ownRedemptions, missions, guesses, deliveries, verdicts, clues, midGuesses, toManito, feed, angels, ownAngelGifts, angelVolunteers] = await Promise.all(
+  const [assignments, giverCodes, ownRedemptions, missions, ownGuesses, deliveries, verdicts, clues, midGuesses, toManito, feed, angels, ownAngelGifts, angelVolunteers] = await Promise.all(
     ["assignments", "giverCodes", "redemptions", "giverMissions", "guesses", "deliveries", "verdicts", "clues", "midGuesses", "toManito", "feed", "angels", "angelGifts", "angelVolunteers"]
       .map((n) => readAll(n).catch(() => ({}))) // 새 기능 컬렉션(중간 추측·한마디)이 비어 있거나 예전 규칙이어도 집계는 되게
   );
@@ -3009,6 +3189,8 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
     pid: r.pid, part: (r.part || "").trim() || null,
     disqualified: Boolean(r.disqualified), joined: Boolean(r.uid), dropout: Boolean(r.dropout),
   }));
+  // 최종 지목 보완(meta/finalGuess, lib/finalGuess.js): 직접 지목하지 않은 사람에게 운영자가 대신 입력한 지목과 (켜져 있으면) 3주차 추측을 더한다
+  const guesses = withFinalGuess(ownGuesses, finalGuessRecord(await getDoc(doc(db, "meta", "finalGuess")).then((s) => (s.exists() ? s.data() : null)).catch(() => null)), midGuesses, people);
   // 중도 이탈로 짝을 이어 붙인 기록: 지난 주차는 그 주차의 짝으로 센다(lib/handover.js)
   const handover = handoverItems(await getDoc(doc(db, "meta", "handover")).then((s) => (s.exists() ? s.data() : null)).catch(() => null));
   const tickets = computeTickets({
@@ -3102,7 +3284,7 @@ async function calcAll(roster, assignVer, { awards = true } = {}) {
   const goldRecord = awards ? await getDoc(doc(db, "meta", "goldDraw")).then((s) => (s.exists() ? s.data().weeks || {} : {})).catch(() => ({})) : {};
   const goldWinners = Object.fromEntries(GOLD_DRAW.weeks.filter((w) => goldRecord[String(w)])
     .map((w) => [String(w), goldRecord[String(w)].winners || []]));
-  const extras = { guesses: finalGuess, noticed, story, stats, bestReview: reviewRank[0] || null, reviewRank, reviewShow, tieBreak, angels: angelList, titles, goldWinners };
+  const extras = { guesses: finalGuess, guessSrc: guessSources(guesses), noticed, story, stats, bestReview: reviewRank[0] || null, reviewRank, reviewShow, tieBreak, angels: angelList, titles, goldWinners };
   return { assignments, deliveries, people, tickets, extras };
 }
 

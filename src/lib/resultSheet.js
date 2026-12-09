@@ -68,6 +68,9 @@ export function resultRows(r, people = []) {
     if (total === 0 && sum > 0) memo.push("수상 제외 또는 중도 이탈로 0장");
     if (!targetOf[pid] && !myManito) memo.push("짝 없음(중도 이탈)");
     if (d.assumed > 0) memo.push(`대상의 인증 없이 인정된 미션 ${d.assumed}건`);
+    // 최종 지목 보완(lib/finalGuess.js): 직접 지목하지 않아 3주차 추측이 반영됐거나 운영자가 대신 입력한 지목
+    if (r.guessSrc?.[pid] === "week3") memo.push("최종 지목은 3주차 추측을 반영");
+    if (r.guessSrc?.[pid] === "proxy") memo.push("최종 지목은 운영자가 대신 입력");
     const p = prizeOf[pid];
     return {
       pid, name: nameOf(pid), part: info[pid]?.part || "",
